@@ -1,51 +1,64 @@
+/* eslint react/prop-types: "off" */
 import React from 'react';
-import TestRenderer from 'react-test-renderer';
-import Settings from '../../screen/settings/settings';
-import Selftest from '../../screen/selftest';
-import { BlueHeader } from '../../BlueComponents';
-const assert = require('assert');
-jest.mock('react-native-qrcode-svg', () => 'Video');
-jest.useFakeTimers();
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { NavigationContainer } from '@react-navigation/native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Header } from '../../components/Header';
+import SelfTest from '../../screen/settings/SelfTest';
+import Settings from '../../screen/settings/Settings';
+import { BlueDefaultTheme } from '../../components/themes';
 
-jest.mock('amplitude-js', () => ({
-  getInstance: function () {
-    return {
-      init: jest.fn(),
-      logEvent: jest.fn(),
-    };
-  },
-}));
-
-it('BlueHeader works', () => {
-  const rendered = TestRenderer.create(<BlueHeader />).toJSON();
-  expect(rendered).toBeTruthy();
+jest.mock('../../blue_modules/BlueElectrum', () => {
+  return {
+    ensureConnected: jest.fn().mockResolvedValue(true),
+  };
 });
 
+const Wrapper = ({ children }) => (
+  <SafeAreaProvider initialSafeAreaInsets={{ top: 0, bottom: 0, left: 0, right: 0 }}>
+    <NavigationContainer theme={BlueDefaultTheme}>{children}</NavigationContainer>
+  </SafeAreaProvider>
+);
+
+it('Header works', () => {
+  const { toJSON } = render(
+    <Wrapper>
+      <Header />
+    </Wrapper>,
+  );
+  expect(toJSON()).toBeTruthy();
+});
+
+// eslint-disable-next-line jest/no-disabled-tests
 it.skip('Settings work', () => {
-  const rendered = TestRenderer.create(<Settings />).toJSON();
-  expect(rendered).toBeTruthy();
+  const { toJSON } = render(
+    <Wrapper>
+      <Settings />
+    </Wrapper>,
+  );
+  expect(toJSON()).toBeTruthy();
 });
 
-it('Selftest work', () => {
-  const component = TestRenderer.create(<Selftest />);
-  const root = component.root;
-  const rendered = component.toJSON();
-  expect(rendered).toBeTruthy();
-  // console.log((root.findAllByType('Text')[0].props));
+it('SelfTest work', async () => {
+  const { toJSON, queryByTestId, getByText } = render(
+    <Wrapper>
+      <SelfTest />
+    </Wrapper>,
+  );
+  expect(toJSON()).toBeTruthy();
 
-  let okFound = false;
-  const allTests = [];
-  for (var v of root.findAllByType('Text')) {
-    let text = v.props.children;
-    if (text.join) {
-      text = text.join('');
-    }
-    if (text === 'OK') {
-      okFound = true;
-    }
-    allTests.push(text);
-    // console.log(text);
-  }
+  fireEvent.press(getByText('Run self-test'));
 
-  assert.ok(okFound, 'OK not found. Got: ' + allTests.join('; '));
-});
+  // Self-tests can complete very quickly or take a while
+  // Wait for OK to appear (it might be there immediately or after tests complete)
+  await waitFor(
+    () => {
+      expect(queryByTestId('SelfTestOk')).toBeTruthy();
+    },
+    { timeout: 120000 },
+  );
+
+  // Verify OK is present and visible
+  const okElement = queryByTestId('SelfTestOk');
+  expect(okElement).toBeTruthy();
+}, 180000);

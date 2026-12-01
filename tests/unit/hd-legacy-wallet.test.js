@@ -1,15 +1,17 @@
-import { HDLegacyP2PKHWallet } from '../../class';
-const assert = require('assert');
-const bitcoin = require('bitcoinjs-lib');
+import assert from 'assert';
+import * as bitcoin from 'bitcoinjs-lib';
+
+import { HDLegacyP2PKHWallet } from '../../class/wallets/hd-legacy-p2pkh-wallet';
+import { uint8ArrayToHex } from '../../blue_modules/uint8array-extras';
 
 describe('Legacy HD (BIP44)', () => {
   it('works', async () => {
-    if (!process.env.HD_MNEMONIC) {
-      console.error('process.env.HD_MNEMONIC not set, skipped');
+    if (!process.env.HD_MNEMONIC_OLD) {
+      console.error('process.env.HD_MNEMONIC_OLD not set, skipped');
       return;
     }
     const hd = new HDLegacyP2PKHWallet();
-    hd.setSecret(process.env.HD_MNEMONIC);
+    hd.setSecret(process.env.HD_MNEMONIC_OLD);
     assert.ok(hd.validateMnemonic());
 
     assert.strictEqual(
@@ -27,25 +29,25 @@ describe('Legacy HD (BIP44)', () => {
     assert.ok(!hd.getAllExternalAddresses().includes('1J9zoJz5LsAJ361SQHYnLTWg46Tc2AXUCj')); // not internal
 
     assert.strictEqual(
-      hd._getPubkeyByAddress(hd._getExternalAddressByIndex(0)).toString('hex'),
+      uint8ArrayToHex(hd._getPubkeyByAddress(hd._getExternalAddressByIndex(0))),
       '0316e84a2556f30a199541633f5dda6787710ccab26771b7084f4c9e1104f47667',
     );
     assert.strictEqual(
-      hd._getPubkeyByAddress(hd._getInternalAddressByIndex(0)).toString('hex'),
+      uint8ArrayToHex(hd._getPubkeyByAddress(hd._getInternalAddressByIndex(0))),
       '02ad7b2216f3a2b38d56db8a7ee5c540fd12c4bbb7013106eff78cc2ace65aa002',
     );
 
-    assert.strictEqual(hd._getDerivationPathByAddress(hd._getExternalAddressByIndex(0)), "m/84'/0'/0'/0/0"); // wrong, FIXME
-    assert.strictEqual(hd._getDerivationPathByAddress(hd._getInternalAddressByIndex(0)), "m/84'/0'/0'/1/0"); // wrong, FIXME
+    assert.strictEqual(hd._getDerivationPathByAddress(hd._getExternalAddressByIndex(0)), "m/44'/0'/0'/0/0");
+    assert.strictEqual(hd._getDerivationPathByAddress(hd._getInternalAddressByIndex(0)), "m/44'/0'/0'/1/0");
   });
 
   it('can create TX', async () => {
-    if (!process.env.HD_MNEMONIC) {
-      console.error('process.env.HD_MNEMONIC not set, skipped');
+    if (!process.env.HD_MNEMONIC_OLD) {
+      console.error('process.env.HD_MNEMONIC_OLD not set, skipped');
       return;
     }
     const hd = new HDLegacyP2PKHWallet();
-    hd.setSecret(process.env.HD_MNEMONIC);
+    hd.setSecret(process.env.HD_MNEMONIC_OLD);
     assert.ok(hd.validateMnemonic());
 
     const utxo = [
@@ -53,10 +55,8 @@ describe('Legacy HD (BIP44)', () => {
         height: 554830,
         value: 10000,
         address: '186FBQmCV5W1xY7ywaWtTZPAQNciVN8Por',
-        txId: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
         vout: 0,
         txid: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
-        amount: 10000,
         wif: 'Kz6kLhdyDfSbKuVH25XVqBRztjmFe8X22Xe1hnFzEv79gJNMkTAH',
         confirmations: 1,
         txhex:
@@ -66,10 +66,8 @@ describe('Legacy HD (BIP44)', () => {
         height: 554830,
         value: 20000,
         address: '1J9zoJz5LsAJ361SQHYnLTWg46Tc2AXUCj',
-        txId: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
         vout: 1,
         txid: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
-        amount: 20000,
         wif: 'L4ojevRtK81A8Kof3qyLS2M7HvsVDbUDENNhJqU4vf79w9yGnQLb',
         confirmations: 1,
         txhex:
@@ -79,10 +77,8 @@ describe('Legacy HD (BIP44)', () => {
         height: 554830,
         value: 30000,
         address: '186FBQmCV5W1xY7ywaWtTZPAQNciVN8Por',
-        txId: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
         vout: 2,
         txid: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
-        amount: 30000,
         wif: 'Kz6kLhdyDfSbKuVH25XVqBRztjmFe8X22Xe1hnFzEv79gJNMkTAH',
         confirmations: 1,
         txhex:
@@ -92,10 +88,8 @@ describe('Legacy HD (BIP44)', () => {
         height: 554830,
         value: 40000,
         address: '1J9zoJz5LsAJ361SQHYnLTWg46Tc2AXUCj',
-        txId: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
         vout: 3,
         txid: '4f65c8cb159585c00d4deba9c5b36a2bcdfb1399a561114dcf6f2d0c1174bc5f',
-        amount: 40000,
         wif: 'L4ojevRtK81A8Kof3qyLS2M7HvsVDbUDENNhJqU4vf79w9yGnQLb',
         confirmations: 1,
         txhex:
@@ -110,10 +104,10 @@ describe('Legacy HD (BIP44)', () => {
       hd._getInternalAddressByIndex(hd.next_free_change_address_index),
     );
     let tx = bitcoin.Transaction.fromHex(txNew.tx.toHex());
-    assert.strictEqual(tx.ins.length, 4);
+    assert.strictEqual(tx.ins.length, 3);
     assert.strictEqual(tx.outs.length, 2);
-    assert.strictEqual(tx.outs[0].value, 80000); // payee
-    assert.strictEqual(tx.outs[1].value, 19330); // change
+    assert.strictEqual(tx.outs[0].value, 80000n); // payee
+    assert.strictEqual(tx.outs[1].value, 9478n); // change
     let toAddress = bitcoin.address.fromOutputScript(tx.outs[0].script);
     const changeAddress = bitcoin.address.fromOutputScript(tx.outs[1].script);
     assert.strictEqual('3GcKN7q7gZuZ8eHygAhHrvPa5zZbG5Q1rK', toAddress);
@@ -155,5 +149,41 @@ describe('Legacy HD (BIP44)', () => {
     const hd = new HDLegacyP2PKHWallet();
     hd.setSecret(mnemonic);
     assert.strictEqual(hd.getMasterFingerprintHex(), '73C5DA0A');
+  });
+
+  // from electrum tests https://github.com/spesmilo/electrum/blob/9c1a51547a301e765b9b0f9935c6d940bb9d658e/electrum/tests/test_wallet_vertical.py#L292
+  it('can use mnemonic with passphrase', () => {
+    const mnemonic = 'treat dwarf wealth gasp brass outside high rent blood crowd make initial';
+    const UNICODE_HORROR = '₿ 😀 😈     う けたま わる w͢͢͝h͡o͢͡ ̸͢k̵͟n̴͘ǫw̸̛s͘ ̀́w͘͢ḩ̵a҉̡͢t ̧̕h́o̵r͏̵rors̡ ̶͡͠lį̶e͟͟ ̶͝in͢ ͏t̕h̷̡͟e ͟͟d̛a͜r̕͡k̢̨ ͡h̴e͏a̷̢̡rt́͏ ̴̷͠ò̵̶f̸ u̧͘ní̛͜c͢͏o̷͏d̸͢e̡͝?͞';
+    const hd = new HDLegacyP2PKHWallet();
+    hd.setSecret(mnemonic);
+    hd.setPassphrase(UNICODE_HORROR);
+
+    assert.strictEqual(
+      hd.getXpub(),
+      'xpub6D85QDBajeLe2JXJrZeGyQCaw47PWKi3J9DPuHakjTkVBWCxVQQkmMVMSSfnw39tj9FntbozpRtb1AJ8ubjeVSBhyK4M5mzdvsXZzKPwodT',
+    );
+
+    assert.strictEqual(hd._getExternalAddressByIndex(0), '1F88g2naBMhDB7pYFttPWGQgryba3hPevM');
+    assert.strictEqual(hd._getInternalAddressByIndex(0), '1H4QD1rg2zQJ4UjuAVJr5eW1fEM8WMqyxh');
+    assert.strictEqual(hd._getExternalWIFByIndex(0), 'L3HLzdVcwo4711gFiZG4fiLzLVNJpR6nejfo6J85wuYn9YF2G5zk');
+  });
+
+  it('can create with custom derivation path', async () => {
+    const hd = new HDLegacyP2PKHWallet();
+    hd.setSecret('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+    hd.setDerivationPath("m/44'/0'/1'");
+
+    assert.strictEqual(
+      hd.getXpub(),
+      'xpub6BosfCnifzxcJJ1wYuntGJfF2zPJkDeG9ELNHcKNjezuea4tumswN9sH1psMdSVqCMoJC21Bv8usSeqSP4Sp1tLzW7aY59fGn9GCYzx5UTo',
+    );
+
+    assert.strictEqual(hd._getExternalAddressByIndex(0), '15qucUWKf95Fo58FdCBhUTSAtsm22HHE2Q');
+    assert.strictEqual(hd._getInternalAddressByIndex(0), '1DgjtFUiXvqxGic9A9fiDPrHNyKC4cGtTH');
+    assert.strictEqual(hd._getExternalWIFByIndex(0), 'KzReLDRfwGJ7bBH6WjLQ36e2WxjHob3d61EKnZQT86nutd5tpkvC');
+
+    assert.strictEqual(hd._getDerivationPathByAddress(hd._getExternalAddressByIndex(0)), "m/44'/0'/1'/0/0");
+    assert.strictEqual(hd._getDerivationPathByAddress(hd._getInternalAddressByIndex(0)), "m/44'/0'/1'/1/0");
   });
 });

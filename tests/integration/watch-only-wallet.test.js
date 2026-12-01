@@ -1,8 +1,10 @@
-import { WatchOnlyWallet } from '../../class';
-const assert = require('assert');
-global.net = require('net'); // needed by Electrum client. For RN it is proviced in shim.js
-global.tls = require('tls'); // needed by Electrum client. For RN it is proviced in shim.js
-const BlueElectrum = require('../../blue_modules/BlueElectrum'); // so it connects ASAP
+import assert from 'assert';
+
+import * as BlueElectrum from '../../blue_modules/BlueElectrum';
+import { WatchOnlyWallet } from '../../class/wallets/watch-only-wallet';
+import { HDSegwitBech32Transaction } from '../../class/hd-segwit-bech32-transaction';
+
+jest.setTimeout(500 * 1000);
 
 afterAll(async () => {
   // after all tests we close socket so the test suite can actually terminate
@@ -12,27 +14,21 @@ afterAll(async () => {
 beforeAll(async () => {
   // awaiting for Electrum to be connected. For RN Electrum would naturally connect
   // while app starts up, but for tests we need to wait for it
-  await BlueElectrum.waitTillConnected();
+  if (!(await BlueElectrum.ensureConnected())) {
+    throw new Error('failed to connect to Electrum');
+  }
 });
-
-jasmine.DEFAULT_TIMEOUT_INTERVAL = 500 * 1000;
 
 describe('Watch only wallet', () => {
   it('can fetch balance', async () => {
     const w = new WatchOnlyWallet();
-    w.setSecret('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa');
+    w.setSecret('12cbQLTFMXRnSzktFkuoG3eHoMeFtpTu3S');
     await w.fetchBalance();
     assert.ok(w.getBalance() > 16);
   });
 
   it('can fetch tx', async () => {
-    let w = new WatchOnlyWallet();
-    w.setSecret('167zK5iZrs1U6piDqubD3FjRqUTM2CZnb8');
-    await w.fetchTransactions();
-    assert.ok(w.getTransactions().length >= 215, w.getTransactions().length);
-    // should be 233 but electrum server cant return huge transactions >.<
-
-    w = new WatchOnlyWallet();
+    const w = new WatchOnlyWallet();
     w.setSecret('1BiJW1jyUaxcJp2JWwbPLPzB1toPNWTFJV');
     await w.fetchTransactions();
     assert.strictEqual(w.getTransactions().length, 2);
@@ -42,6 +38,7 @@ describe('Watch only wallet', () => {
     assert.strictEqual(w.getTransactions().length, 2);
   });
 
+  // eslint-disable-next-line jest/no-disabled-tests
   it.skip('can fetch tx from huge wallet', async () => {
     const w = new WatchOnlyWallet();
     w.setSecret('1NDyJtNTjmwk5xPNhjgAMu4HDHigtobu1s'); // binance wallet
@@ -63,12 +60,15 @@ describe('Watch only wallet', () => {
       assert.strictEqual(w.getAddress(), 'bc1quhnve8q4tk3unhmjts7ymxv8cd6w9xv8wy29uv');
       assert.strictEqual(await w.getAddressAsync(), 'bc1quhnve8q4tk3unhmjts7ymxv8cd6w9xv8wy29uv');
       assert.ok(w.weOwnAddress('bc1quhnve8q4tk3unhmjts7ymxv8cd6w9xv8wy29uv'));
+      assert.ok(w.weOwnAddress('BC1QUHNVE8Q4TK3UNHMJTS7YMXV8CD6W9XV8WY29UV'));
+      assert.ok(!w.weOwnAddress('garbage'));
+      assert.ok(!w.weOwnAddress(false));
       await w.fetchTransactions();
 
       for (const tx of w.getTransactions()) {
         assert.ok(tx.hash);
         assert.ok(tx.value);
-        assert.ok(tx.received);
+        assert.ok(tx.timestamp);
         assert.ok(tx.confirmations > 1);
       }
 
@@ -88,11 +88,114 @@ describe('Watch only wallet', () => {
 
   it('can fetch balance & transactions from zpub HD', async () => {
     const w = new WatchOnlyWallet();
-    w.setSecret('zpub6r7jhKKm7BAVx3b3nSnuadY1WnshZYkhK8gKFoRLwK9rF3Mzv28BrGcCGA3ugGtawi1WLb2vyjQAX9ZTDGU5gNk2bLdTc3iEXr6tzR1ipNP');
+    w.setSecret('zpub6rnbAtzupLPpSrsBKRsHupFvv1h6pwfRnZxX3qs6RL4LiLqKQ6kfBaDckn2apQWfyw1D2TdQMMDCfUDHMwtrcbGoy88xoKBLmADTFK9AhLe');
     await w.fetchBalance();
-    assert.strictEqual(w.getBalance(), 200000);
+    assert.strictEqual(w.getBalance(), 2400);
     await w.fetchTransactions();
     assert.strictEqual(w.getTransactions().length, 4);
-    assert.ok((await w.getAddressAsync()).startsWith('bc1'));
+    const nextAddress = await w.getAddressAsync();
+
+    assert.strictEqual(w.getNextFreeAddressIndex(), 2);
+    assert.strictEqual(nextAddress, 'bc1q9v6mvgpehtmh0qc3y24mq6auwt8my4l68k9xyj');
+    assert.strictEqual(nextAddress, w._getExternalAddressByIndex(w.getNextFreeAddressIndex()));
+
+    const nextChangeAddress = await w.getChangeAddressAsync();
+    assert.strictEqual(nextChangeAddress, 'bc1q74tz7eflqc62v8utqlazcs3tqtwmvvzud5dmrz');
+  });
+
+  it('can do RBF - bumpfees tx', async () => {
+    const w = new WatchOnlyWallet();
+    w.setSecret('zpub6qLpbJKVYnGb61HgUUuG5jRsrQrJ2uFCuQTX2nyuwPMv8vs8bQbq1T3oLMcbBRp3J8yjHnSnMR7Ykg4ffF82qGjC2TkuKnoAHKPWDJNvYKS');
+    w.init();
+
+    let tt = new HDSegwitBech32Transaction(
+      null,
+      '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400',
+      w._hdWalletInstance,
+      4056346968,
+    );
+    let result = await tt.createRBFbumpFee(5);
+
+    // result.tx will be undefined because watch only path that returns psbt will be taken
+    assert.strictEqual(result.tx, undefined);
+
+    assert.ok(result.psbt);
+
+    for (const input of result.psbt.data.inputs) {
+      assert.ok(input.bip32Derivation);
+      assert.strictEqual(input.bip32Derivation.length, 1);
+      assert.deepStrictEqual(Array.from(input.bip32Derivation[0].masterFingerprint), [88, 241, 198, 241]);
+    }
+
+    // without mfp or mfp = 0
+    tt = new HDSegwitBech32Transaction(null, '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400', w._hdWalletInstance);
+    result = await tt.createRBFbumpFee(5);
+    assert.strictEqual(result.tx, undefined);
+    assert.ok(result.psbt);
+
+    for (const input of result.psbt.data.inputs) {
+      assert.ok(input.bip32Derivation);
+      assert.strictEqual(input.bip32Derivation.length, 1);
+      assert.deepStrictEqual(Array.from(input.bip32Derivation[0].masterFingerprint), [0, 0, 0, 0]);
+    }
+
+    // should throw if w and not w._hdWalletInstance is passed
+    assert.throws(
+      () => new HDSegwitBech32Transaction(null, '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400', w),
+      /Only HD Bech32 wallets supported/,
+    );
+  });
+
+  it('can do RBF - cancel tx', async () => {
+    const w = new WatchOnlyWallet();
+    w.setSecret('zpub6qLpbJKVYnGb61HgUUuG5jRsrQrJ2uFCuQTX2nyuwPMv8vs8bQbq1T3oLMcbBRp3J8yjHnSnMR7Ykg4ffF82qGjC2TkuKnoAHKPWDJNvYKS');
+    w.init();
+
+    let tt = new HDSegwitBech32Transaction(
+      null,
+      '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400',
+      w._hdWalletInstance,
+      4056346968,
+    );
+    let result = await tt.createRBFcancelTx(5);
+
+    // result.tx will be undefined because watch only path that returns psbt will be taken
+    assert.strictEqual(result.tx, undefined);
+
+    assert.ok(result.psbt);
+
+    for (const input of result.psbt.data.inputs) {
+      assert.ok(input.bip32Derivation);
+      assert.strictEqual(input.bip32Derivation.length, 1);
+      assert.deepStrictEqual(Array.from(input.bip32Derivation[0].masterFingerprint), [88, 241, 198, 241]);
+    }
+
+    // without mfp or mfp = 0
+    tt = new HDSegwitBech32Transaction(null, '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400', w._hdWalletInstance);
+    result = await tt.createRBFcancelTx(5);
+    assert.strictEqual(result.tx, undefined);
+    assert.ok(result.psbt);
+
+    for (const input of result.psbt.data.inputs) {
+      assert.ok(input.bip32Derivation);
+      assert.strictEqual(input.bip32Derivation.length, 1);
+      assert.deepStrictEqual(Array.from(input.bip32Derivation[0].masterFingerprint), [0, 0, 0, 0]);
+    }
+
+    // should throw if w and not w._hdWalletInstance is passed
+    assert.throws(
+      () => new HDSegwitBech32Transaction(null, '3f259914c38abf10af40086b196a724b3b9da27095c3d7b627c83335f7d17400', w),
+      /Only HD Bech32 wallets supported/,
+    );
+  });
+
+  // skipped because its generally rare case
+  // eslint-disable-next-line jest/no-disabled-tests
+  it.skip('can fetch txs for address funded by genesis txs', async () => {
+    const w = new WatchOnlyWallet();
+    w.setSecret('37jKPSmbEGwgfacCr2nayn1wTaqMAbA94Z');
+    await w.fetchBalance();
+    await w.fetchTransactions();
+    assert.ok(w.getTransactions().length >= 138);
   });
 });

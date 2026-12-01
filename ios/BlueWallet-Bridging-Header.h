@@ -1,4 +1,13 @@
 //
-//  Use this file to import your target's public headers that you would like to expose to Swift.
+//  BlueWallet-Bridging-Header.h
+//  BlueWallet
+//
+//  Created by Marcos Rodriguez on 4/4/25.
+//  Copyright © 2025 BlueWallet. All rights reserved.
 //
 
+#import "RNNotifications.h"
+#import "RNQuickActionManager.h"
+#import "NativeEventEmitterSpec.h"
+#import "NativeMenuElementsEmitterSpec.h"
+#import "NativeWidgetHelperSpec.h"

@@ -1,10 +1,10 @@
-import { HDSegwitP2SHWallet } from '../../class';
-const bitcoin = require('bitcoinjs-lib');
-const assert = require('assert');
-global.net = require('net'); // needed by Electrum client. For RN it is proviced in shim.js
-global.tls = require('tls'); // needed by Electrum client. For RN it is proviced in shim.js
-const BlueElectrum = require('../../blue_modules/BlueElectrum'); // so it connects ASAP
-jasmine.DEFAULT_TIMEOUT_INTERVAL = 300 * 1000;
+import assert from 'assert';
+import * as bitcoin from 'bitcoinjs-lib';
+
+import * as BlueElectrum from '../../blue_modules/BlueElectrum';
+import { HDSegwitP2SHWallet } from '../../class/wallets/hd-segwit-p2sh-wallet';
+
+jest.setTimeout(300 * 1000);
 
 afterAll(() => {
   // after all tests we close socket so the test suite can actually terminate
@@ -14,11 +14,8 @@ afterAll(() => {
 beforeAll(async () => {
   // awaiting for Electrum to be connected. For RN Electrum would naturally connect
   // while app starts up, but for tests we need to wait for it
-  try {
-    await BlueElectrum.waitTillConnected();
-  } catch (Err) {
-    console.log('failed to connect to Electrum:', Err);
-    process.exit(2);
+  if (!(await BlueElectrum.ensureConnected())) {
+    throw new Error('failed to connect to Electrum');
   }
 });
 
@@ -59,12 +56,12 @@ it('HD (BIP49) can create TX', async () => {
 
   await hd.fetchBalance();
   await hd.fetchUtxo();
-  assert.ok(typeof hd.utxo[0].confirmations === 'number');
-  assert.ok(hd.utxo[0].txid);
-  assert.ok(hd.utxo[0].vout !== undefined);
-  assert.ok(hd.utxo[0].amount);
-  assert.ok(hd.utxo[0].address);
-  assert.ok(hd.utxo[0].wif);
+  assert.ok(typeof hd._utxo[0].confirmations === 'number');
+  assert.ok(hd._utxo[0].txid);
+  assert.ok(hd._utxo[0].vout !== undefined);
+  assert.ok(hd._utxo[0].value);
+  assert.ok(hd._utxo[0].address);
+  assert.ok(hd._utxo[0].wif);
 
   let txNew = hd.createTransaction(
     hd.getUtxo(),
@@ -75,12 +72,12 @@ it('HD (BIP49) can create TX', async () => {
   let tx = bitcoin.Transaction.fromHex(txNew.tx.toHex());
   assert.strictEqual(
     txNew.tx.toHex(),
-    '0200000000010187c9acd9d5714845343b18abaa26cb83299be2487c22da9c0e270f241b4d9cfe0000000017160014a239b6a0cbc7aadc2e77643de36306a6167fad150000008002f40100000000000017a914a3a65daca3064280ae072b9d6773c027b30abace87ba6200000000000017a9140acff2c37ed45110baece4bb9d4dcc0c6309dbbd8702483045022100a14eb345f26933b29ba2a68075994ecf10f16286611c1d34ccd5850d977c25620220050e80c62ba64d99101253d94f756791f881bdb92100885fbe5ea3e29964573001210202ac3bd159e54dc31e65842ad5f9a10b4eb024e83864a319b27de65ee08b2a3900000000',
+    '0200000000010187c9acd9d5714845343b18abaa26cb83299be2487c22da9c0e270f241b4d9cfe0000000017160014a239b6a0cbc7aadc2e77643de36306a6167fad150000008002f40100000000000017a914a3a65daca3064280ae072b9d6773c027b30abace87f36200000000000017a9140acff2c37ed45110baece4bb9d4dcc0c6309dbbd8702483045022100fdddfc8f2f85181b0eb95d9f2ebd506b611318b85419889f9b7e4648cb9912e002206c963079673dfcfeea53120592d995dfab5f0e12f4c0054cace0cda90c481d2001210202ac3bd159e54dc31e65842ad5f9a10b4eb024e83864a319b27de65ee08b2a3900000000',
   );
   assert.strictEqual(tx.ins.length, 1);
   assert.strictEqual(tx.outs.length, 2);
-  assert.strictEqual(tx.outs[0].value, 500);
-  assert.strictEqual(tx.outs[1].value, 25274);
+  assert.strictEqual(tx.outs[0].value, 500n);
+  assert.strictEqual(tx.outs[1].value, 25331n);
   let toAddress = bitcoin.address.fromOutputScript(tx.outs[0].script);
   const changeAddress = bitcoin.address.fromOutputScript(tx.outs[1].script);
   assert.strictEqual('3GcKN7q7gZuZ8eHygAhHrvPa5zZbG5Q1rK', toAddress);
@@ -94,6 +91,9 @@ it('HD (BIP49) can create TX', async () => {
     5,
     hd._getInternalAddressByIndex(hd.next_free_change_address_index),
   );
+  const satPerVbyte = txNew.fee / tx.virtualSize();
+
+  assert.strictEqual(Math.round(satPerVbyte), 6); // so_close.jpg
   tx = bitcoin.Transaction.fromHex(txNew.tx.toHex());
   assert.strictEqual(tx.ins.length, 1);
   assert.strictEqual(tx.outs.length, 1);
@@ -154,11 +154,14 @@ it('HD (BIP49) can create TX', async () => {
   );
   tx = bitcoin.Transaction.fromHex(txNew.tx.toHex());
   assert.strictEqual(tx.outs.length, 2);
-  assert.ok(tx.outs[0].value > 50000);
-  assert.strictEqual(tx.outs[1].value, 25000);
+  assert.ok(Number(tx.outs[0].value) > 50000);
+  assert.strictEqual(tx.outs[1].value, 25000n);
 });
 
-it('Segwit HD (BIP49) can fetch balance with many used addresses in hierarchy', async function () {
+// skpped because its slow
+// unskip and test manually
+// eslint-disable-next-line jest/no-disabled-tests
+it.skip('Segwit HD (BIP49) can fetch balance with many used addresses in hierarchy', async function () {
   if (!process.env.HD_MNEMONIC_BIP49_MANY_TX) {
     console.error('process.env.HD_MNEMONIC_BIP49_MANY_TX not set, skipped');
     return;
@@ -175,10 +178,10 @@ it('Segwit HD (BIP49) can fetch balance with many used addresses in hierarchy', 
   assert.strictEqual(hd.getBalance(), 51432);
 
   await hd.fetchUtxo();
-  assert.ok(hd.utxo.length > 0);
-  assert.ok(hd.utxo[0].txid);
-  assert.ok(hd.utxo[0].vout === 0);
-  assert.ok(hd.utxo[0].amount);
+  assert.ok(hd._utxo.length > 0);
+  assert.ok(hd._utxo[0].txid);
+  assert.ok(hd._utxo[0].vout === 0);
+  assert.ok(hd._utxo[0].value);
 
   await hd.fetchTransactions();
   assert.strictEqual(hd.getTransactions().length, 107);

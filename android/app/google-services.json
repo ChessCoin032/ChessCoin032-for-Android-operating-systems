@@ -1,33 +1,63 @@
 {
   "project_info": {
-    "project_number": "262394281108",
-    "project_id": "groundcontrol-7f504",
-    "storage_bucket": "groundcontrol-7f504.appspot.com"
+    "project_number": "993804676679",
+    "firebase_url": "https://bluewallet-d7cd5.firebaseio.com",
+    "project_id": "bluewallet-d7cd5",
+    "storage_bucket": "bluewallet-d7cd5.appspot.com"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:262394281108:android:92b8335d97aaf758e08881",
+        "mobilesdk_app_id": "1:993804676679:android:3e611cf30d58bac8b5cb62",
         "android_client_info": {
-          "package_name": "com.electrum.chess032wallet"
+          "package_name": "io.bluewallet.bluewallet"
         }
       },
       "oauth_client": [
         {
-          "client_id": "262394281108-98o5b09rkhv2l031o93mmbuhgc5rb4uu.apps.googleusercontent.com",
+          "client_id": "993804676679-cntmqmnbkrm9c89lcr1cq6rhaq8tfi0u.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyCDX_UGltAhjU2eN3ZYmr0g9QwUDoSckJY"
+          "current_key": "AIzaSyCzJxNtavou1G10ZLIjzC-b2mX6TrVF3Ew"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "262394281108-98o5b09rkhv2l031o93mmbuhgc5rb4uu.apps.googleusercontent.com",
+              "client_id": "993804676679-cntmqmnbkrm9c89lcr1cq6rhaq8tfi0u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:993804676679:android:3e611cf30d58bac8b5cb62",
+        "android_client_info": {
+          "package_name": "com.electrum.chess032wallet"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "993804676679-cntmqmnbkrm9c89lcr1cq6rhaq8tfi0u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzJxNtavou1G10ZLIjzC-b2mX6TrVF3Ew"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "993804676679-cntmqmnbkrm9c89lcr1cq6rhaq8tfi0u.apps.googleusercontent.com",
               "client_type": 3
             }
           ]

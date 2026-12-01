@@ -1,5 +1,8 @@
-import { HDAezeedWallet, WatchOnlyWallet } from '../../class';
-const assert = require('assert');
+import assert from 'assert';
+
+import { HDAezeedWallet } from '../../class/wallets/hd-aezeed-wallet';
+import { WatchOnlyWallet } from '../../class/wallets/watch-only-wallet';
+import { uint8ArrayToHex } from '../../blue_modules/uint8array-extras';
 
 describe('HDAezeedWallet', () => {
   it('can import mnemonics and generate addresses and WIFs', async function () {
@@ -11,8 +14,9 @@ describe('HDAezeedWallet', () => {
 
     // correct pass:
     aezeed.setSecret(
-      'able mix price funny host express lawsuit congress antique float pig exchange vapor drip wide cup style apple tumble verb fix blush tongue market:strongPassword',
+      'able mix price funny host express lawsuit congress antique float pig exchange vapor drip wide cup style apple tumble verb fix blush tongue market',
     );
+    aezeed.setPassphrase('strongPassword');
     assert.ok(await aezeed.validateMnemonicAsync());
     assert.ok(!(await aezeed.mnemonicInvalidPassword()));
 
@@ -20,31 +24,36 @@ describe('HDAezeedWallet', () => {
     aezeed.setSecret(
       'able mix price funny host express lawsuit congress antique float pig exchange vapor drip wide cup style apple tumble verb fix blush tongue market',
     );
+    aezeed.setPassphrase();
     assert.ok(!(await aezeed.validateMnemonicAsync()));
     assert.ok(await aezeed.mnemonicInvalidPassword());
 
     // wrong pass:
     aezeed.setSecret(
-      'able mix price funny host express lawsuit congress antique float pig exchange vapor drip wide cup style apple tumble verb fix blush tongue market:badpassword',
+      'able mix price funny host express lawsuit congress antique float pig exchange vapor drip wide cup style apple tumble verb fix blush tongue market',
     );
+    aezeed.setPassphrase('badpassword');
     assert.ok(!(await aezeed.validateMnemonicAsync()));
     assert.ok(await aezeed.mnemonicInvalidPassword());
 
     aezeed.setSecret(
       'able concert slush lend olive cost wagon dawn board robot park snap dignity churn fiction quote shrimp hammer wing jump immune skill sunset west',
     );
+    aezeed.setPassphrase();
     assert.ok(await aezeed.validateMnemonicAsync());
     assert.ok(!(await aezeed.mnemonicInvalidPassword()));
 
     aezeed.setSecret(
-      'able concert slush lend olive cost wagon dawn board robot park snap dignity churn fiction quote shrimp hammer wing jump immune skill sunset west:aezeed',
+      'able concert slush lend olive cost wagon dawn board robot park snap dignity churn fiction quote shrimp hammer wing jump immune skill sunset west',
     );
+    aezeed.setPassphrase('aezeed');
     assert.ok(await aezeed.validateMnemonicAsync());
     assert.ok(!(await aezeed.mnemonicInvalidPassword()));
 
     aezeed.setSecret(
       'abstract rhythm weird food attract treat mosquito sight royal actor surround ride strike remove guilt catch filter summer mushroom protect poverty cruel chaos pattern',
     );
+    aezeed.setPassphrase();
     assert.ok(await aezeed.validateMnemonicAsync());
     assert.ok(!(await aezeed.mnemonicInvalidPassword()));
 
@@ -74,20 +83,20 @@ describe('HDAezeedWallet', () => {
 
     // we should not really test private methods, but oh well
     assert.strictEqual(
-      aezeed._getNodePubkeyByIndex(0, 0).toString('hex'),
+      uint8ArrayToHex(aezeed._getNodePubkeyByIndex(0, 0)),
       '03ed28668d446c6e2ac11e4848f7afd894761ad26569baa8a16adff723699f2c07',
     );
     assert.strictEqual(
-      aezeed._getNodePubkeyByIndex(1, 0).toString('hex'),
+      uint8ArrayToHex(aezeed._getNodePubkeyByIndex(1, 0)),
       '0210791263114fe72ab5a2131ca1986b84c62a93e30ee9d509266f1eadf4febaf2',
     );
     assert.strictEqual(
-      aezeed._getPubkeyByAddress(aezeed._getExternalAddressByIndex(1)).toString('hex'),
-      aezeed._getNodePubkeyByIndex(0, 1).toString('hex'),
+      uint8ArrayToHex(aezeed._getPubkeyByAddress(aezeed._getExternalAddressByIndex(1))),
+      uint8ArrayToHex(aezeed._getNodePubkeyByIndex(0, 1)),
     );
     assert.strictEqual(
-      aezeed._getPubkeyByAddress(aezeed._getInternalAddressByIndex(1)).toString('hex'),
-      aezeed._getNodePubkeyByIndex(1, 1).toString('hex'),
+      uint8ArrayToHex(aezeed._getPubkeyByAddress(aezeed._getInternalAddressByIndex(1))),
+      uint8ArrayToHex(aezeed._getNodePubkeyByIndex(1, 1)),
     );
   });
 
@@ -113,6 +122,8 @@ describe('HDAezeedWallet', () => {
     watchOnly.init();
     assert.strictEqual(watchOnly._getExternalAddressByIndex(0), aezeed._getExternalAddressByIndex(0));
     assert.ok(watchOnly.weOwnAddress('bc1qdjj7lhj9lnjye7xq3dzv3r4z0cta294xy78txn'));
+    assert.ok(!watchOnly.weOwnAddress('garbage'));
+    assert.ok(!watchOnly.weOwnAddress(false));
   });
 
   it('can sign and verify messages', async () => {

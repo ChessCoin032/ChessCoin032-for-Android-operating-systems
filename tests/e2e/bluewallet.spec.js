@@ -1,136 +1,234 @@
-const bitcoin = require('bitcoinjs-lib');
-const assert = require('assert');
-const createHash = require('create-hash');
+import assert from 'assert';
+import * as bitcoin from 'bitcoinjs-lib';
+import { element, waitFor } from 'detox';
 
-jasmine.getEnv().addReporter({
-  specStarted: result => (jasmine.currentTest = result),
-  specDone: result => (jasmine.currentTest = result),
-});
+import {
+  confirmPasswordDialog,
+  dismissAlertByText,
+  expectToBeVisible,
+  extractTextFromElementById,
+  goBack,
+  hashIt,
+  helperCreateWallet,
+  helperDeleteWallet,
+  restoreSynchronizationIfAnimatedQrClosed,
+  scanText,
+  scanUrParts,
+  scrollUpOnHomeScreen,
+  setCustomFeeRate,
+  sleep,
+  tapAndTapAgainIfElementIsNotVisible,
+  tapIfTextPresent,
+  waitForId,
+  waitForKeyboardToClose,
+  waitForText,
+  waitForLabel,
+} from './helperz';
 
-describe('BlueWallet UI Tests', () => {
+// if loglevel is set to `error`, this kind of logging will still get through
+console.warn = console.log = (...args) => {
+  let output = '';
+  args.map(arg => (output += String(arg)));
+
+  process.stdout.write('\n\t\t' + output + '\n');
+};
+
+/**
+ * this testsuite is for test cases that require no wallets to be present
+ */
+describe('BlueWallet UI Tests - no wallets', () => {
   it('selftest passes', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+    const lockFile = '/tmp/travislock.' + hashIt('t1');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t1'), 'as it previously passed on Travis');
     }
-    await waitFor(element(by.id('WalletsList')))
-      .toBeVisible()
-      .withTimeout(300 * 1000);
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
 
     // go to settings, press SelfTest and wait for OK
     await element(by.id('SettingsButton')).tap();
-    await element(by.id('AboutButton')).tap();
-    await element(by.id('AboutScrollView')).swipe('up', 'fast', 1); // in case emu screen is small and it doesnt fit
-    await element(by.id('RunSelfTestButton')).tap();
-    await waitFor(element(by.id('SelfTestOk')))
+    await waitFor(element(by.id('AboutButton')))
       .toBeVisible()
-      .withTimeout(300 * 1000);
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+      .whileElement(by.id('SettingsRoot'))
+      .scroll(500, 'down');
+    await element(by.id('AboutButton')).tap();
+    // Ensure About has mounted before scrolling — race seen on cold launches
+    // where the scroll fires before the FlatList is in the view hierarchy.
+    await waitFor(element(by.id('AboutScrollView')))
+      .toBeVisible()
+      .withTimeout(15_000);
+    await waitFor(element(by.id('RunSelfTestButton')))
+      .toBeVisible()
+      .whileElement(by.id('AboutScrollView'))
+      .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+    await tapAndTapAgainIfElementIsNotVisible('RunSelfTestButton', 'SelfTestLoading');
+    await element(by.id('SelfTestLoading')).tap(); // tapping START button
+
+    // SelfTest runs CPU-heavy crypto loops for 100+ seconds. Detox's
+    // FabricTimersIdlingResource never goes idle during that, so a synchronized
+    // waitFor would throw IdlingResourceTimeoutException long before
+    // SelfTestOk renders. Disable synchronization just for the wait.
+    await device.disableSynchronization();
+    try {
+      await waitFor(element(by.id('SelfTestOk')))
+        .toBeVisible()
+        .withTimeout(300 * 1000);
+    } finally {
+      await device.enableSynchronization();
+    }
+    await goBack();
+    await goBack();
+    await goBack();
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
-  it('all settings screens are works', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+  it('all settings screens work', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t2');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t2'), 'as it previously passed on Travis');
     }
-    await yo('WalletsList');
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { notifications: 'YES' } }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
 
     // go to settings, press SelfTest and wait for OK
     await element(by.id('SettingsButton')).tap();
 
-    // general
     await element(by.id('GeneralSettings')).tap();
+    await waitForId('GeneralSettingsScreen');
 
-    // privacy
     // trigger switches
-    await element(by.id('SettingsPrivacy')).tap();
-    await element(by.id('ClipboardSwith')).tap();
-    await element(by.id('ClipboardSwith')).tap();
-    await element(by.id('QuickActionsSwith')).tap();
-    await element(by.id('QuickActionsSwith')).tap();
-    await device.pressBack();
+    await waitForId('ClipboardSwitch');
+    await element(by.id('ClipboardSwitch')).tap();
+    await element(by.id('ClipboardSwitch')).tap();
+    await element(by.id('QuickActionsSwitch')).tap();
+    await element(by.id('QuickActionsSwitch')).tap();
+    await goBack();
 
-    // enable AdvancedMode
-    await element(by.id('AdvancedMode')).tap();
-    await device.pressBack();
     //
     // currency
     // change currency to ARS ($) and switch it back to USD ($)
     await element(by.id('Currency')).tap();
     await element(by.text('ARS ($)')).tap();
-    await expect(element(by.text('Prices are obtained from Yadio'))).toBeVisible();
+    await expect(element(by.text('Rate is obtained from Yadio'))).toBeVisible();
     await element(by.text('USD ($)')).tap();
-    await device.pressBack();
+    await goBack();
 
     // language
     // change language to Chinese (ZH), test it and switch back to English
     await element(by.id('Language')).tap();
+    await element(by.id('LanguageFlatList')).scroll(250, 'down');
     await element(by.text('Chinese (ZH)')).tap();
-    await device.pressBack();
+    await goBack();
     await expect(element(by.text('语言'))).toBeVisible();
     await element(by.id('Language')).tap();
     await element(by.text('English')).tap();
-    await device.pressBack();
+    await goBack();
 
     // security
     await element(by.id('SecurityButton')).tap();
-    await device.pressBack();
+    await goBack();
 
     // network
     await element(by.id('NetworkSettings')).tap();
+    await waitForId('ElectrumSettings');
 
     // network -> electrum server
-    await element(by.id('ElectrumSettings')).tap();
-    await element(by.id('HostInput')).replaceText('51.178.41.236\n');
-    await element(by.id('PortInput')).replaceText('57301\n');
-    await element(by.id('SSLPortInput')).replaceText('57302\n');
-    await element(by.id('Save')).tap();
-    await sup('OK');
-    await element(by.text('OK')).tap();
-    await element(by.id('ResetToDefault')).tap();
-    await sup('OK');
-    await element(by.text('OK')).tap();
-    await expect(element(by.id('HostInput'))).toHaveText('');
-    await expect(element(by.id('PortInput'))).toHaveText('');
-    await expect(element(by.id('SSLPortInput'))).toHaveText('');
-    await device.pressBack();
+    // change electrum server to electrum.blockstream.info and revert it back
+    // skip this test on iOS. HeaderMenuButton tap triggers a keyboard open for some reason.
+    if (device.getPlatform() === 'android') {
+      await element(by.id('ElectrumSettings')).tap();
+      await waitFor(element(by.id('HostInput')))
+        .toBeVisible()
+        .whileElement(by.id('ElectrumSettingsScrollView'))
+        .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+      await element(by.id('HostInput')).replaceText('electrum.blockstream.info\n');
+      await waitForKeyboardToClose();
+      await element(by.id('PortInput')).replaceText('50001\n');
+      await waitForKeyboardToClose();
+      await waitFor(element(by.id('Save')))
+        .toBeVisible()
+        .whileElement(by.id('ElectrumSettingsScrollView'))
+        .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+      await element(by.id('Save')).tap();
+      await waitForText('OK');
+      await element(by.text('OK')).tap();
+      await element(by.id('HeaderMenuButton')).tap();
+      await element(by.text('Reset to default')).tap();
+      await element(by.text('RESET TO DEFAULT')).tap();
+      await waitForText('OK');
+      await element(by.text('OK')).tap();
+      await waitFor(element(by.id('HostInput')))
+        .toBeVisible()
+        .whileElement(by.id('ElectrumSettingsScrollView'))
+        .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+      await expect(element(by.id('HostInput'))).toHaveText('');
+      await expect(element(by.id('PortInput'))).toHaveText('');
+      await expect(element(by.id('SSLPortInput'))).toHaveToggleValue(false);
+      await goBack();
+    }
 
     // network -> lightning
     // change URI and revert it back
+    /* muted since https://lndhub.herokuapp.com is down
     await element(by.id('LightningSettings')).tap();
     await element(by.id('URIInput')).replaceText('invalid\n');
     await element(by.id('Save')).tap();
-    await sup('OK');
-    await expect(element(by.text('Not a valid LNDHub URI'))).toBeVisible();
+    await waitForText('OK');
+    await expect(element(by.text('Invalid LNDHub URI'))).toBeVisible();
     await element(by.text('OK')).tap();
     await element(by.id('URIInput')).replaceText('https://lndhub.herokuapp.com\n');
     await element(by.id('Save')).tap();
-    await sup('OK');
+    await waitForText('OK');
     await expect(element(by.text('Your changes have been saved successfully.'))).toBeVisible();
     await element(by.text('OK')).tap();
     await element(by.id('URIInput')).replaceText('\n');
     await element(by.id('Save')).tap();
-    await sup('OK');
+    await waitForText('OK');
     await expect(element(by.text('Your changes have been saved successfully.'))).toBeVisible();
     await element(by.text('OK')).tap();
-    await device.pressBack();
+    await goBack();
+    */
 
     // notifications
-    // turn on notifications if available
-    // console.warn('yo');
-    // await sleep(300000);
     if (await expectToBeVisible('NotificationSettings')) {
       await element(by.id('NotificationSettings')).tap();
-      await element(by.id('NotificationsSwitch')).tap();
-      await sup('OK');
-      await element(by.text('OK')).tap();
-      await element(by.id('NotificationsSwitch')).tap();
-      await device.pressBack();
-      await device.pressBack();
+      await waitFor(element(by.id('NotificationsSwitch')))
+        .toBeVisible()
+        .withTimeout(10000);
+
+      // Toggle notifications on/off. On iOS 26 simulators notifications are always
+      // denied, triggering a native UIAlertController whose buttons liquid glass
+      // can make un-tappable by Detox. If the alert cannot be dismissed, relaunch
+      // the app to recover instead of failing the entire settings test.
+      let notifDialogStuck = false;
+      try {
+        await element(by.id('NotificationsSwitch')).tap();
+        const dismissed1 = await dismissAlertByText('OK', 10000);
+        if (dismissed1) {
+          await sleep(500);
+          await element(by.id('NotificationsSwitch')).tap();
+          await dismissAlertByText('OK', 10000);
+        } else {
+          notifDialogStuck = true;
+        }
+      } catch (e) {
+        console.warn('Notifications toggle skipped due to alert interaction issue:', e.message);
+        notifDialogStuck = true;
+      }
+
+      if (notifDialogStuck) {
+        // Dialog blocks all interaction; relaunch the app to clear it
+        await device.launchApp({ newInstance: true });
+        await waitForId('WalletsList');
+        await element(by.id('SettingsButton')).tap();
+      } else {
+        await goBack();
+        await goBack();
+      }
     } else {
-      await device.pressBack();
+      await goBack();
     }
 
     // tools
@@ -140,70 +238,103 @@ describe('BlueWallet UI Tests', () => {
     // try to broadcast wrong tx
     await element(by.id('Broadcast')).tap();
     await element(by.id('TxHex')).replaceText('invalid\n');
+    await waitForKeyboardToClose();
     await element(by.id('BroadcastButton')).tap();
-    await sup('OK');
+    await waitForText('OK');
     // await expect(element(by.text('the transaction was rejected by network rules....'))).toBeVisible();
     await element(by.text('OK')).tap();
-    await device.pressBack();
+    await goBack();
 
     // IsItMyAddress
     await element(by.id('IsItMyAddress')).tap();
+    await waitForId('AddressInput');
     await element(by.id('AddressInput')).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
     await element(by.id('CheckAddress')).tap();
-    await expect(element(by.id('Result'))).toHaveText('None of the available wallets own the provided address.');
-    await device.pressBack();
-    await device.pressBack();
+    await expect(element(by.text('None of the available wallets own the provided address.'))).toBeVisible();
+    await element(by.text('OK')).tap();
+    await goBack();
+    await goBack();
 
     // about
+    await waitFor(element(by.id('AboutButton')))
+      .toBeVisible()
+      .whileElement(by.id('SettingsRoot'))
+      .scroll(500, 'down');
     await element(by.id('AboutButton')).tap();
-    await device.pressBack();
-
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    await goBack();
+    await goBack();
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
   it('can create wallet, reload app and it persists. then go to receive screen, set custom amount and label. Dismiss modal and go to WalletsList.', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+    const lockFile = '/tmp/travislock.' + hashIt('t3');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t3'), 'as it previously passed on Travis');
     }
-    await yo('WalletsList');
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
 
     await helperCreateWallet();
 
-    await device.launchApp({ newInstance: true });
-    await yo('WalletsList');
+    await device.launchApp({ newInstance: true, permissions: { notifications: 'YES' } });
+    await waitForId('WalletsList');
     await expect(element(by.id('cr34t3d'))).toBeVisible();
-    await element(by.id('cr34t3d')).tap();
+    await tapAndTapAgainIfElementIsNotVisible('cr34t3d', 'ReceiveButton');
     await element(by.id('ReceiveButton')).tap();
-    await element(by.text('Yes, I have')).tap();
-    try {
-      // in case emulator has no google services and doesnt support pushes
-      // we just dont show this popup
-      await element(by.text(`No, and don’t ask me again`)).tap();
-    } catch (_) {}
-    await yo('BitcoinAddressQRCodeContainer');
-    await yo('BlueCopyTextToClipboard');
+    await element(by.text('Yes, I have.')).tap();
+    await waitForId('BitcoinAddressQRCode');
+    await waitForId('CopyTextToClipboard');
     await element(by.id('SetCustomAmountButton')).tap();
-    await element(by.id('BitcoinAmountInput')).typeText('1');
-    await element(by.id('CustomAmountDescription')).typeText('test');
-    await element(by.id('CustomAmountSaveButton')).tap();
-    await sup('1 BTC');
-    await sup('test');
-    await yo('BitcoinAddressQRCodeContainer');
-    await yo('BlueCopyTextToClipboard');
-    await device.pressBack();
-    await device.pressBack();
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    await element(by.id('BitcoinAmountInput')).replaceText('1');
+    await element(by.id('CustomAmountDescription')).replaceText('test');
+    await element(by.id('CustomAmountDescription')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await tapAndTapAgainIfElementIsNotVisible('CustomAmountSaveButton', 'CustomAmountDescriptionText');
+    await expect(element(by.id('CustomAmountDescriptionText'))).toHaveText('test');
+    await expect(element(by.id('BitcoinAmountText'))).toHaveText('1 BTC');
+
+    await waitForId('BitcoinAddressQRCode');
+    await waitForId('CopyTextToClipboard');
+
+    // ManageWallets: relaunch to clear receive modal, then open via long-press, swipe-to-hide, verify persists across restart
+    await device.launchApp({ newInstance: true });
+    await waitForId('WalletsList');
+    await element(by.id('cr34t3d')).longPress();
+    await waitForId('NavigationCloseButton');
+    await expect(element(by.id('cr34t3d'))).toBeVisible();
+
+    // swipe wallet row left to reveal Hide action; tap it
+    await element(by.id('cr34t3d')).swipe('left', 'slow', 0.6);
+    await waitForId('SwipeHideBalance');
+    await element(by.id('SwipeHideBalance')).tap();
+    await element(by.id('NavigationCloseButton')).tap();
+    await waitForId('WalletsList');
+
+    // restart app — hide state must persist; swipe-left now exposes "Show" (hideBalance persisted as true)
+    await device.launchApp({ newInstance: true });
+    await waitForId('WalletsList');
+    await element(by.id('cr34t3d')).longPress();
+    await waitForId('NavigationCloseButton');
+    await element(by.id('cr34t3d')).swipe('left', 'slow', 0.6);
+    await waitForId('SwipeShowBalance');
+
+    // restore visible state so subsequent tests are clean
+    await element(by.id('SwipeShowBalance')).tap();
+    await element(by.id('NavigationCloseButton')).tap();
+    await waitForId('WalletsList');
+
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
-  it('can encrypt storage, with plausible deniability', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+  it('can encrypt storage, with plausible deniabilityl decrypt fake storage', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t4');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t4'), 'as it previously passed on Travis');
     }
-    await yo('WalletsList');
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
 
     // lets create a wallet
     await helperCreateWallet();
@@ -215,47 +346,47 @@ describe('BlueWallet UI Tests', () => {
 
     // go to Security page where we will enable encryption
     await element(by.id('SecurityButton')).tap();
-    // await expect(element(by.id('EncyptedAndPasswordProtected'))).toBeVisible(); // @see https://github.com/react-native-elements/react-native-elements/issues/2519
+    // await expect(element(by.id('EncyptedAndPasswordProtected'))).toBeVisible();
     await expect(element(by.id('PlausibleDeniabilityButton'))).toBeNotVisible();
-
-    if (device.getPlatform() === 'ios') {
-      console.warn('Android only test skipped');
-      return;
-    }
 
     // lets encrypt the storage.
     // first, trying to mistype second password:
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol. lets tap it
-    await element(by.type('android.widget.EditText')).typeText('08902');
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('666');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Passwords do not match.'))).toBeVisible();
-    await element(by.text('OK')).tap();
+    await element(by.id('EncyptedAndPasswordProtectedSwitch')).tap();
+    await element(by.id('IUnderstandButton')).tap();
+
+    await element(by.id('PasswordInput')).replaceText('08902');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).replaceText('666');
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
 
     // now, lets put correct passwords and encrypt the storage
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.type('android.widget.EditText')).typeText('qqq');
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('qqq');
-    await element(by.text('OK')).tap();
+    await element(by.id('PasswordInput')).clearText();
+    await element(by.id('PasswordInput')).replaceText('qqq');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('qqq');
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog(); // might not always work the first time
+    await sleep(1000); // propagate
 
     // relaunch app
     await device.launchApp({ newInstance: true });
-    await waitFor(element(by.text('OK')))
-      .toBeVisible()
-      .withTimeout(33000);
 
     // trying to decrypt with incorrect password
-    await expect(element(by.text('Your storage is encrypted. Password is required to decrypt it.'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('wrong');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Incorrect password. Please try again.'))).toBeVisible();
+    await waitForId('PasswordInput');
+    await element(by.id('PasswordInput')).typeText('wrong\n');
+    await waitForKeyboardToClose();
+    await sleep(1000); // wait for shake animation and retry
 
     // correct password
-    await element(by.type('android.widget.EditText')).typeText('qqq');
-    await element(by.text('OK')).tap();
-    await yo('WalletsList');
+    await element(by.id('PasswordInput')).typeText('qqq\n');
+    await waitForKeyboardToClose();
+    await waitForId('WalletsList');
 
     // previously created wallet should be visible
     await expect(element(by.id('cr34t3d'))).toBeVisible();
@@ -266,43 +397,51 @@ describe('BlueWallet UI Tests', () => {
     await element(by.id('SettingsButton')).tap();
     await expect(element(by.id('SecurityButton'))).toBeVisible();
     await element(by.id('SecurityButton')).tap();
-    // await expect(element(by.id('EncyptedAndPasswordProtected'))).toBeVisible(); // @see https://github.com/react-native-elements/react-native-elements/issues/2519
+    // await expect(element(by.id('EncyptedAndPasswordProtected'))).toBeVisible();
     await expect(element(by.id('PlausibleDeniabilityButton'))).toBeVisible();
     await element(by.id('PlausibleDeniabilityButton')).tap();
 
     // trying to enable plausible denability
     await element(by.id('CreateFakeStorageButton')).tap();
-    await expect(element(by.text('Password for the fake storage should not match the password for your main storage.'))).toBeVisible();
+    await waitForId('PasswordInput');
 
     // trying MAIN password: should fail, obviously
-    await element(by.type('android.widget.EditText')).typeText('qqq');
-    await element(by.text('OK')).tap();
+    await element(by.id('PasswordInput')).clearText();
+    await element(by.id('PasswordInput')).replaceText('qqq');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('qqq');
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog(); // first time might not always work
+    await sleep(1000); // propagate
     await expect(element(by.text('Password is currently in use. Please try a different password.'))).toBeVisible();
-    if (process.env.TRAVIS) await sleep(3000); // hopefully helps prevent crash
-    await element(by.text('OK')).tap();
-    if (process.env.TRAVIS) await sleep(3000); // hopefully helps prevent crash
+    await element(by.text('OK')).atIndex(0).tap();
 
     // trying new password, but will mistype
-    await element(by.id('CreateFakeStorageButton')).tap();
-    if (process.env.TRAVIS) await sleep(3000); // hopefully helps prevent crash
-    await element(by.type('android.widget.EditText')).typeText('passwordForFakeStorage');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Re-type password'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('passwordForFakeStorageWithTypo'); // retyping with typo
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Passwords do not match. Please try again.'))).toBeVisible();
-    await element(by.text('OK')).tap();
+    await element(by.id('PasswordInput')).clearText();
+    await element(by.id('PasswordInput')).replaceText('passwordForFakeStorage');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('passwordForFakeStorageWithTypo'); // retyping with typo
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
 
     // trying new password
-    await element(by.id('CreateFakeStorageButton')).tap();
-    await element(by.type('android.widget.EditText')).typeText('passwordForFakeStorage');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Re-type password'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('passwordForFakeStorage'); // retyping
-    await element(by.text('OK')).tap();
-
-    await expect(element(by.text('Success'))).toBeVisible();
-    await element(by.text('OK')).tap();
+    await element(by.id('PasswordInput')).clearText();
+    await element(by.id('PasswordInput')).replaceText('passwordForFakeStorage');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('passwordForFakeStorage'); // retyping
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog(); // first time might not always work
+    await sleep(1000); // propagate
+    await scrollUpOnHomeScreen();
 
     // created fake storage.
     // creating a wallet inside this fake storage
@@ -312,80 +451,102 @@ describe('BlueWallet UI Tests', () => {
 
     // relaunch app
     await device.launchApp({ newInstance: true });
-    await waitFor(element(by.text('OK')))
-      .toBeVisible()
-      .withTimeout(33000);
-    //
-    await expect(element(by.text('Your storage is encrypted. Password is required to decrypt it.'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('qqq');
-    await element(by.text('OK')).tap();
-    await yo('WalletsList');
+    await waitForId('PasswordInput');
+    await element(by.id('PasswordInput')).typeText('qqq\n');
+    await waitForKeyboardToClose();
+    await waitForId('WalletsList');
 
     // previously created wallet IN MAIN STORAGE should be visible
     await expect(element(by.id('cr34t3d'))).toBeVisible();
 
     // relaunch app
     await device.launchApp({ newInstance: true });
-    await sleep(3000);
-    //
-    await expect(element(by.text('Your storage is encrypted. Password is required to decrypt it.'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('passwordForFakeStorage');
-    await element(by.text('OK')).tap();
-    await yo('WalletsList');
+    await waitForId('PasswordInput');
+    await element(by.id('PasswordInput')).typeText('passwordForFakeStorage\n');
+    await waitForKeyboardToClose();
+    await waitForId('WalletsList');
 
     // previously created wallet in FAKE storage should be visible
     await expect(element(by.id('fake_wallet'))).toBeVisible();
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+
+    // now derypting it, to cleanup
+    await element(by.id('SettingsButton')).tap();
+    await element(by.id('SecurityButton')).tap();
+
+    // correct password
+    await element(by.id('EncyptedAndPasswordProtectedSwitch')).tap();
+    await element(by.text('OK')).tap();
+    await waitForId('PasswordInput');
+    await element(by.id('PasswordInput')).replaceText('passwordForFakeStorage');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog(); // in case it didnt work first time
+    await sleep(1000); // propagate
+    await scrollUpOnHomeScreen();
+    await expect(element(by.text('fake_wallet'))).toBeVisible();
+
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
   it('can encrypt storage, and decrypt storage works', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+    const lockFile = '/tmp/travislock.' + hashIt('t5');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t5'), 'as it previously passed on Travis');
     }
-    await yo('WalletsList');
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
     await helperCreateWallet();
     await element(by.id('SettingsButton')).tap();
     await element(by.id('SecurityButton')).tap();
-    if (device.getPlatform() === 'ios') {
-      console.warn('Android only test skipped');
-      return;
-    }
 
     // lets encrypt the storage.
     // lets put correct passwords and encrypt the storage
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
+    await element(by.id('EncyptedAndPasswordProtectedSwitch')).tap();
+    await element(by.id('IUnderstandButton')).tap();
+    await element(by.id('PasswordInput')).replaceText('pass');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('pass');
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
+    await sleep(1000); // propagate
     await element(by.id('PlausibleDeniabilityButton')).tap();
 
     // trying to enable plausible denability
     await element(by.id('CreateFakeStorageButton')).tap();
-    await element(by.type('android.widget.EditText')).typeText('fake');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Re-type password'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('fake'); // retyping
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Success'))).toBeVisible();
-    await element(by.text('OK')).tap();
-
+    await element(by.id('PasswordInput')).replaceText('fake');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await element(by.id('ConfirmPasswordInput')).clearText();
+    await element(by.id('ConfirmPasswordInput')).replaceText('fake'); // retyping
+    await element(by.id('ConfirmPasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
+    if (device.getPlatform() === 'ios') {
+      // FIXME: WAllets does not exists on android
+      await waitForId('Wallets');
+    }
+    await sleep(1000); // propagate
+    // Match t4's flow: scroll up so the next helperCreateWallet's
+    // whileElement(WalletsList).scroll('right') starts from a known
+    // position. Without this, Android lands the user on a list state
+    // where CreateAWallet is not visible after scroll-right and the
+    // 6s tapAndTapAgainIfElementIsNotVisible budget runs out.
+    await scrollUpOnHomeScreen();
     // created fake storage.
     // creating a wallet inside this fake storage
     await helperCreateWallet('fake_wallet');
 
     // relaunch app
     await device.launchApp({ newInstance: true });
-    await waitFor(element(by.text('OK')))
-      .toBeVisible()
-      .withTimeout(33000);
     //
-    await expect(element(by.text('Your storage is encrypted. Password is required to decrypt it.'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
-    await yo('WalletsList');
+    await waitForId('PasswordInput');
+    await element(by.id('PasswordInput')).typeText('pass\n');
+    await waitForKeyboardToClose();
+    await waitForId('WalletsList');
 
     // previously created wallet IN MAIN STORAGE should be visible
     await expect(element(by.id('cr34t3d'))).toBeVisible();
@@ -395,543 +556,112 @@ describe('BlueWallet UI Tests', () => {
     await element(by.id('SecurityButton')).tap();
 
     // putting FAKE storage password. should not succeed
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
+    await element(by.id('EncyptedAndPasswordProtectedSwitch')).tap();
     await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('fake');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Incorrect password. Please try again.'))).toBeVisible();
-    await element(by.text('OK')).tap();
-
+    await element(by.id('PasswordInput')).replaceText('fake');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
+    await sleep(1000); // propagate
+    await element(by.text('OK')).atIndex(0).tap(); // INCORRECT PASSWORD alert
     // correct password
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
+    await element(by.id('PasswordInput')).clearText();
+    await element(by.id('PasswordInput')).replaceText('pass');
+    await element(by.id('PasswordInput')).tapReturnKey();
+    await waitForKeyboardToClose();
+    await confirmPasswordDialog();
+    await sleep(1000); // propagate
 
     // relaunch app
     await device.launchApp({ newInstance: true });
-    await yo('cr34t3d'); // success
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    await waitForId('cr34t3d'); // success
+
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
-  it.skip('can encrypt storage, and decrypt storage, but this time the fake one', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+  it('can import 2of2 multisig using individual cosigners (1 signer, 1 xpub)', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('can import 2of2 multisig using individual cosigners (1 signer, 1 xpub)');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping as it previously passed on Travis');
     }
-    // this test mostly repeats previous one, except in the end it logins with FAKE password to unlock FAKE
-    // storage bucket, and then decrypts it. effectively, everything from MAIN storage bucket is lost
-    if (process.env.TRAVIS) return; // skipping on CI to not take time (plus it randomly fails)
-    await yo('WalletsList');
-    await helperCreateWallet();
-    await element(by.id('SettingsButton')).tap();
-    await element(by.id('SecurityButton')).tap();
-    if (device.getPlatform() === 'ios') {
-      console.warn('Android only test skipped');
-      return;
-    }
-
-    // lets encrypt the storage.
-    // lets put correct passwords and encrypt the storage
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
-    await element(by.id('PlausibleDeniabilityButton')).tap();
-
-    // trying to enable plausible denability
-    await element(by.id('CreateFakeStorageButton')).tap();
-    await element(by.type('android.widget.EditText')).typeText('fake');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Re-type password'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('fake'); // retyping
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Success'))).toBeVisible();
-    await element(by.text('OK')).tap();
-
-    // created fake storage.
-    // creating a wallet inside this fake storage
-    await helperCreateWallet('fake_wallet');
-
-    // relaunch app
-    await device.launchApp({ newInstance: true });
-    await waitFor(element(by.text('OK')))
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { camera: 'YES', notifications: 'YES' } }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
       .toBeVisible()
-      .withTimeout(33000);
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right'); // in case emu screen is small and it doesnt fit
+    // going to Import Wallet screen and importing Vault
+    await tapAndTapAgainIfElementIsNotVisible('CreateAWallet', 'ActivateVaultButton');
+    await element(by.id('ActivateVaultButton')).tap();
+    await element(by.id('Create')).tap();
+    // vault settings:
+    await element(by.id('VaultAdvancedCustomize')).tap();
+    await element(by.id('DecreaseN')).tap();
+    await element(by.id('ModalDoneButton')).tap();
+
     //
-    await expect(element(by.text('Your storage is encrypted. Password is required to decrypt it.'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('fake');
-    await element(by.text('OK')).tap();
-    await yo('WalletsList');
+    await element(by.id('LetsStart')).tap();
 
-    // previously created wallet IN FAKE STORAGE should be visible
-    await expect(element(by.id('fake_wallet'))).toBeVisible();
+    // key1 - seed:
+    await element(by.id('VaultCosignerImport1')).tap();
+    await waitForId('ScanOrOpenFile');
+    await element(by.id('ScanOrOpenFile')).tap();
 
-    // now go to settings, and decrypt
-    await element(by.id('SettingsButton')).tap();
-    await element(by.id('SecurityButton')).tap();
+    await scanText('pipe goose bottom run seed curious thought kangaroo example family coral success');
+    // scan auto-imports the seed via onBarScanned and navigates back to Step2
 
-    // putting MAIN storage password. should not succeed
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('pass');
-    await element(by.text('OK')).tap();
-    await expect(element(by.text('Incorrect password. Please try again.'))).toBeVisible();
-    await element(by.text('OK')).tap();
-
-    // correct password
-    await element(by.type('android.widget.CompoundButton')).tap(); // thats a switch lol
-    await element(by.text('OK')).tap();
-    await element(by.type('android.widget.EditText')).typeText('fake');
-    await element(by.text('OK')).tap();
-
-    // relaunch app
-    await device.launchApp({ newInstance: true });
-    await yo('fake_wallet'); // success, we are observing wallet in FAKE storage. wallet from main storage is lost
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
-  });
-
-  it('can import BIP84 mnemonic, fetch balance & transactions, then create a transaction; then cosign', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
-    }
-    if (!process.env.HD_MNEMONIC_BIP84) {
-      console.error('process.env.HD_MNEMONIC_BIP84 not set, skipped');
-      return;
-    }
-
-    await helperImportWallet(process.env.HD_MNEMONIC_BIP84, 'Imported HD SegWit (BIP84 Bech32 Native)', '0.00105526 BTC');
-
-    // lets create real transaction:
-    await element(by.id('SendButton')).tap();
-    await element(by.id('AddressInput')).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('BitcoinAmountInput')).typeText('0.0001\n');
-
-    // setting fee rate:
-    const feeRate = 2;
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText(feeRate + '');
-    await element(by.text('OK')).tap();
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-
-    // created. verifying:
-    await yo('TransactionValue');
-    expect(element(by.id('TransactionValue'))).toHaveText('0.0001');
-    const transactionFee = await extractTextFromElementById('TransactionFee');
-    assert.ok(transactionFee.startsWith('Fee: 0.00000748 BTC'), 'Unexpected tx fee: ' + transactionFee);
-    await element(by.id('TransactionDetailsButton')).tap();
-
-    let txhex = await extractTextFromElementById('TxhexInput');
-
-    let transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.ok(transaction.ins.length === 1 || transaction.ins.length === 2); // depending on current fees gona use either 1 or 2 inputs
-    assert.strictEqual(transaction.outs.length, 2);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl'); // to address
-    assert.strictEqual(transaction.outs[0].value, 10000);
-
-    // checking fee rate:
-    const totalIns = 100000 + 5526; // we hardcode it since we know it in advance
-    const totalOuts = transaction.outs.map(el => el.value).reduce((a, b) => a + b, 0);
-    assert.strictEqual(Math.round((totalIns - totalOuts) / (txhex.length / 2)), feeRate);
-    assert.strictEqual(transactionFee.split(' ')[1] * 100000000, totalIns - totalOuts);
-
-    if (device.getPlatform() === 'ios') {
-      console.warn('rest of the test is Android only, skipped');
-      return;
-    }
-
-    // now, testing scanQR with bip21:
-
-    await device.pressBack();
-    await device.pressBack();
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to SATS
-    await element(by.id('BlueAddressInputScanQrButton')).tap();
-
-    // tapping 5 times invisible button is a backdoor:
-    for (let c = 0; c <= 5; c++) {
-      await element(by.id('ScanQrBackdoorButton')).tap();
-      await sleep(1000);
-    }
-
-    const bip21 = 'bitcoin:bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7?amount=0.00015&pj=https://btc.donate.kukks.org/BTC/pj';
-    await element(by.id('scanQrBackdoorInput')).replaceText(bip21);
-    await element(by.id('scanQrBackdoorOkButton')).tap();
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-    // created. verifying:
-    await yo('TransactionValue');
-    await yo('PayjoinSwitch');
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    assert.strictEqual(transaction.outs[0].value, 15000);
-
-    // now, testing scanQR with just address after amount set to 1.1 USD. Denomination should not change after qrcode scan
-
-    await device.pressBack();
-    await device.pressBack();
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to SATS
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to FIAT
-    await element(by.id('BitcoinAmountInput')).replaceText('1.1');
-    await element(by.id('BlueAddressInputScanQrButton')).tap();
-
-    // tapping 5 times invisible button is a backdoor:
-    for (let c = 0; c <= 5; c++) {
-      await element(by.id('ScanQrBackdoorButton')).tap();
-      await sleep(1000);
-    }
-
-    await element(by.id('scanQrBackdoorInput')).replaceText('bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    await element(by.id('scanQrBackdoorOkButton')).tap();
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-    // created. verifying:
-    await yo('TransactionValue');
-    await yo('PayjoinSwitch');
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    assert.notEqual(transaction.outs[0].value, 110000000); // check that it is 1.1 USD, not 1 BTC
-    assert.ok(transaction.outs[0].value < 10000); // 1.1 USD ~ 0,00001964 sats in march 2021
-
-    // now, testing units switching, and then creating tx with SATS:
-
-    await device.pressBack();
-    await device.pressBack();
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to BTC
-    await element(by.id('BitcoinAmountInput')).replaceText('0.00015');
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to sats
-    assert.strictEqual(await extractTextFromElementById('BitcoinAmountInput'), '15000');
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to FIAT
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to BTC
-    assert.strictEqual(await extractTextFromElementById('BitcoinAmountInput'), '0.00015');
-    await element(by.id('changeAmountUnitButton')).tap(); // switched to sats
-    await element(by.id('BitcoinAmountInput')).replaceText('50000');
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-    // created. verifying:
-    await yo('TransactionValue');
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(transaction.outs.length, 2);
-    assert.strictEqual(transaction.outs[0].value, 50000);
-
-    // now, testing send many feature
-
-    await device.pressBack();
-    await device.pressBack();
-    // we already have one output, lest add another two
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('AddRecipient')).tap();
-    await yo('Transaction1'); // adding a recipient autoscrolls it to the last one
-    await element(by.id('AddressInput').withAncestor(by.id('Transaction1'))).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('BitcoinAmountInput').withAncestor(by.id('Transaction1'))).typeText('0.0002\n');
-
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('AddRecipient')).tap();
-    await yo('Transaction2'); // adding a recipient autoscrolls it to the last one
-
-    // remove last output, check if second output is shown
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('RemoveRecipient')).tap();
-    await yo('Transaction1');
-
-    // adding it again
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('AddRecipient')).tap();
-    await yo('Transaction2'); // adding a recipient autoscrolls it to the last one
-    await element(by.id('AddressInput').withAncestor(by.id('Transaction2'))).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('BitcoinAmountInput').withAncestor(by.id('Transaction2'))).typeText('0.0003\n');
-
-    // remove second output
-    await element(by.id('Transaction2')).swipe('right', 'fast', NaN, 0.2);
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('RemoveRecipient')).tap();
-
-    // creating and verifying. tx should have 3 outputs
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(transaction.outs.length, 3);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    assert.strictEqual(transaction.outs[0].value, 50000);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[1].script), 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    assert.strictEqual(transaction.outs[1].value, 30000);
-
-    // now, testing sendMAX feature:
-
-    await device.pressBack();
-    await device.pressBack();
-    await device.pressBack(); // go back to wallet tx list to reset the form
-    await element(by.id('SendButton')).tap();
-
-    // set fee rate
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText(feeRate + '');
-    await element(by.text('OK')).tap();
-
-    // first send MAX output
-    await element(by.id('AddressInput')).replaceText('bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    await element(by.id('BitcoinAmountInput')).typeText('0.0001\n');
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('sendMaxButton')).tap();
-    await element(by.text('OK')).tap();
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-    // created. verifying:
-    await yo('TransactionDetailsButton');
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(transaction.outs.length, 1, 'should be single output, no change');
-    assert.ok(transaction.outs[0].value > 100000);
-
-    // add second output with amount
-    await device.pressBack();
-    await device.pressBack();
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('AddRecipient')).tap();
-    await yo('Transaction1');
-    await element(by.id('AddressInput').withAncestor(by.id('Transaction1'))).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('BitcoinAmountInput').withAncestor(by.id('Transaction1'))).typeText('0.0001\n');
-
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-    // created. verifying:
-    await yo('TransactionDetailsButton');
-    await element(by.id('TransactionDetailsButton')).tap();
-    txhex = await extractTextFromElementById('TxhexInput');
-    transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.strictEqual(transaction.outs.length, 2, 'should be single output, no change');
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1qnapskphjnwzw2w3dk4anpxntunc77v6qrua0f7');
-    assert.ok(transaction.outs[0].value > 50000);
-    assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[1].script), 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    assert.strictEqual(transaction.outs[1].value, 10000);
-
-    // now, testing cosign psbt:
-
-    await device.pressBack();
-    await device.pressBack();
-    await element(by.id('SendButton')).tap();
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('PsbtSign')).tap();
-
-    // tapping 5 times invisible button is a backdoor:
-    for (let c = 0; c <= 5; c++) {
-      await element(by.id('ScanQrBackdoorButton')).tap();
-      await sleep(1000);
-    }
-    // 1 input, 2 outputs. wallet can fully sign this tx
-    const psbt =
-      'cHNidP8BAFICAAAAAXYa7FEQBAQ2X0B48aHHKKgzkVuHfQ2yCOi3v9RR0IqlAQAAAAAAAACAAegDAAAAAAAAFgAUSnH40G+jiJfreeRb36cs641KFm8AAAAAAAEBH5YVAAAAAAAAFgAUTKHjDm4OJQSbvy9uzyLYi5i5XIoiBgMQcGrP5TIMrdvb73yB4WnZvkPzKr1EzJXJYBHWmlPJZRgAAAAAVAAAgAAAAIAAAACAAQAAAD4AAAAAAA==';
-    await element(by.id('scanQrBackdoorInput')).replaceText(psbt);
-    await element(by.id('scanQrBackdoorOkButton')).tap();
-
-    // this is fully-signed tx, "this is tx hex" help text should appear
-    await yo('DynamicCode');
-    await device.pressBack();
-    await device.pressBack();
-
-    // let's test wallet details screens
-    await element(by.id('WalletDetails')).tap();
-
-    // rename test
-    await element(by.id('WalletNameInput')).replaceText('testname\n');
-    await element(by.id('Save')).tap();
-    await sup('OK');
-    await element(by.text('OK')).tap();
-    await expect(element(by.id('WalletLabel'))).toHaveText('testname');
-    await element(by.id('WalletDetails')).tap();
-
-    // wallet export
-    await element(by.id('WalletDetailsScroll')).swipe('up', 'fast', 1);
-    await element(by.id('WalletExport')).tap();
-    await element(by.id('WalletExportScroll')).swipe('up', 'fast', 1);
-    await expect(element(by.id('Secret'))).toHaveText(process.env.HD_MNEMONIC_BIP84);
-    await device.pressBack();
-
-    // XPUB
-    await element(by.id('WalletDetailsScroll')).swipe('up', 'fast', 1);
-    await element(by.id('XPub')).tap();
-    await expect(element(by.id('BlueCopyTextToClipboard'))).toBeVisible();
-    await device.pressBack();
-
-    // Marketplace
-    await element(by.id('WalletDetailsScroll')).swipe('up', 'fast', 1);
-    await element(by.id('Marketplace')).tap();
-    await expect(element(by.id('MarketplaceWebView'))).toBeVisible();
-    await element(by.id('NavigationCloseButton')).tap();
-
-    // Delete
-    await element(by.id('WalletDetailsScroll')).swipe('up', 'fast', 1);
-    await element(by.id('DeleteButton')).tap();
-    await sup('Yes, delete');
-    await element(by.text('Yes, delete')).tap();
-    await element(by.type('android.widget.EditText')).typeText('105526');
-    await element(by.text('OK')).tap();
-    await expect(element(by.id('NoTransactionsMessage'))).toBeVisible();
-
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
-  });
-
-  /**
-   * test plan:
-   * 1. import wallet
-   * 2. wallet -> send -> import transaction (scan QR)
-   * 3. provide unsigned psbt from coldcard (UR)
-   * 4. on psbtWithHardwareWallet, tap scanQr
-   * 5. provide fully signed psbt (UR)
-   * 6. verify that we can see broadcast button and camera backdorr button is NOT visible
-   */
-  it('can import zpub as watch-only, import psbt, and then scan signed psbt', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
-    }
-    await helperImportWallet(
-      'zpub6rDWXE4wbwefeCrHWehXJheXnti5F9PbpamDUeB5eFbqaY89x3jq86JADBuXpnJnSvRVwqkaTnyMaZERUg4BpxD9V4tSZfKeYh1ozPdL1xK',
-      'Imported Watch-only',
-      '0 BTC', // it used to be 0.00030666 till someone stole it from git history kek
+    // key2 - xpub:
+    await waitForId('VaultCosignerImport2');
+    await element(by.id('VaultCosignerImport2')).tap();
+    await waitForId('ScanOrOpenFile');
+    await element(by.id('ScanOrOpenFile')).tap();
+    await scanText(
+      'ur:crypto-account/oeadcypdlouebgaolytaadmetaaddloxaxhdclaxfdyksnwkuypkfevlfzfroyiyecoeosbakbpdcldawzhtcarkwsndcphphsbsdsayaahdcxfgjyckryosmwtdptlbflonbkimlsmovolslbytonayisprvoieftgeflzcrtvesbamtaaddyotadlocsdyykaeykaeykaoykaocypdlouebgaxaaaycyttatrnolimvetsst',
     );
 
+    // scan auto-imports the xpub via onBarScanned and navigates back to Step2
+    await waitForId('CreateButton');
+    await element(by.id('CreateButton')).tap();
+    await waitForText('OK');
+    await tapIfTextPresent('OK');
+    await scrollUpOnHomeScreen();
+    await waitForId('Multisig Vault');
+    await element(by.id('Multisig Vault')).tap(); // go inside the wallet
+    await waitForId('ReceiveButton');
     await element(by.id('ReceiveButton')).tap();
-    try {
-      // in case emulator has no google services and doesnt support pushes
-      // we just dont show this popup
-      await element(by.text(`No, and don’t ask me again`)).tap();
-    } catch (_) {}
-    await expect(element(by.id('BitcoinAddressQRCodeContainer'))).toBeVisible();
-    await expect(element(by.text('bc1qtc9zquvq7lgq87kzsgltvv4etwm9uxphfkvkay'))).toBeVisible();
-    await element(by.id('SetCustomAmountButton')).tap();
-    await element(by.id('BitcoinAmountInput')).typeText('1');
-    await element(by.id('CustomAmountDescription')).typeText('Test');
-    await element(by.id('CustomAmountSaveButton')).tap();
-    await expect(element(by.text('1 BTC'))).toBeVisible();
-    await expect(element(by.text('Test'))).toBeVisible();
-    await expect(element(by.id('BitcoinAddressQRCodeContainer'))).toBeVisible();
 
-    await expect(element(by.text('bitcoin:bc1qtc9zquvq7lgq87kzsgltvv4etwm9uxphfkvkay?amount=1&label=Test'))).toBeVisible();
-    await device.pressBack();
+    await waitForLabel('bc1qmf06nt4jhvzz4387ak8fecs42k6jqygr2unumetfc7xkdup7ah9s8phlup');
+    await goBack();
 
-    await element(by.id('SendButton')).tap();
-    await element(by.text('OK')).tap();
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.text('Advanced')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(150, 'down');
+    await element(by.text('Advanced')).tap();
+    await waitFor(element(by.text('2 / 2 (native segwit)')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
 
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('ImportQrTransactionButton')).tap(); // opens camera
-
-    const unsignedPsbt =
-      'ur:bytes/tzahqumzwnlszqzjqgqqqqqp6uu247pvcz6zld9p77ghlnl753q8fgygggzv9ugjxsmggyy5gqcqqqqqqqq0llllluqepssqqqqqqqqqzcqpfkxmzh6ud2yrvcl37uyy9yswr2z4mx276qqqqqqqqqgpragvxqqqqqqqqqqkqq2tgxjzwa0000egemyzygsv92j2zdwvg5ejypszwe3qctjvrwul6t2ts7yhk8e5takxwzey2z70kdnykwd43jsptrzps95d6cp4gqqqsqqqqqyqqqqqpqqqqqqqqpqqqqqqqqq0vr0lj';
-    const signedPsbt =
-      'ur:bytes/tyqjuurnvf607qgq2gpqqqqqq8tn32hc9nqtgta558mezl70l6jyqa9q3ppqfsh3zg6rdpqsj3qrqqqqqqqqpllllllsryxzqqqqqqqqqqtqq9xcmv2lt34gsdnr78msss5jpcdg2hvetmgqqqqqqqqpqy04pscqqqqqqqqqzcqpfdq6gfm4aaal9r8vsg3zps42fgf4e3znxgszqfmxyrpwfsdmnlfdfwrcj7clx30kcecty3gte7ekvjeekkx2q9vvgjpsg5pzzqxjc9xv3rlhu2n6u87pm94agwcmvcywwsx9k0jpvwyng8crytgrkcpzqae6amp5xy03x2lsklv5zgnmeht0grzns27tmsjtsg2j0ne2969kqyqsxpqpqqqqqgsxqfmxyrpwfsdmnlfdfwrcj7clx30kcecty3gte7ekvjeekkx2q9vvgxqk3htqx4qqqzqqqqqqsqqqqqyqqqqqqqqyqqqqqqqqear8ke';
-
-    // tapping 5 times invisible button is a backdoor:
-    for (let c = 0; c <= 5; c++) {
-      await element(by.id('ScanQrBackdoorButton')).tap();
-      await sleep(1000);
-    }
-
-    await element(by.id('scanQrBackdoorInput')).replaceText(unsignedPsbt);
-    await element(by.id('scanQrBackdoorOkButton')).tap();
-
-    // now lets test scanning back QR with UR PSBT. this should lead straight to broadcast dialog
-
-    await element(by.id('PsbtWithHardwareScrollView')).swipe('up', 'fast', 1); // in case emu screen is small and it doesnt fit
-    await element(by.id('PsbtTxScanButton')).tap(); // opening camera
-
-    // tapping 5 times invisible button is a backdoor:
-    for (let c = 0; c <= 5; c++) {
-      await element(by.id('ScanQrBackdoorButton')).tap();
-      await sleep(1000);
-    }
-
-    await element(by.id('scanQrBackdoorInput')).replaceText(signedPsbt);
-    await element(by.id('scanQrBackdoorOkButton')).tap();
-    await expect(element(by.id('ScanQrBackdoorButton'))).toBeNotVisible();
-    await yo('PsbtWithHardwareWalletBroadcastTransactionButton');
-
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
-  it('should handle URL successfully', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+  it('can import multisig setup from UR, and create tx, and sign on hw devices', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t6');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t6'), 'as it previously passed on Travis');
     }
-    if (!process.env.HD_MNEMONIC_BIP84) {
-      console.error('process.env.HD_MNEMONIC_BIP84 not set, skipped');
-      return;
-    }
-
-    await helperImportWallet(process.env.HD_MNEMONIC_BIP84, 'Imported HD SegWit (BIP84 Bech32 Native)', '0.00105526 BTC');
-
-    await device.launchApp({
-      newInstance: true,
-      url: 'bitcoin:BC1QH6TF004TY7Z7UN2V5NTU4MKF630545GVHS45U7\\?amount=0.0001\\&label=Yo',
-    });
-
-    // setting fee rate:
-    const feeRate = 2;
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText(feeRate + '');
-    await element(by.text('OK')).tap();
-
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
-
-    // created. verifying:
-    await yo('TransactionValue');
-    expect(element(by.id('TransactionValue'))).toHaveText('0.0001');
-    expect(element(by.id('TransactionAddress'))).toHaveText('BC1QH6TF004TY7Z7UN2V5NTU4MKF630545GVHS45U7');
-
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
-  });
-
-  it('can import multisig setup from UR (ver1) QRs (2 frames), and create tx', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
-    }
-
-    await yo('WalletsList');
-    await element(by.id('WalletsList')).swipe('left', 'fast', 1); // in case emu screen is small and it doesnt fit
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { camera: 'YES', notifications: 'YES' } }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right'); // in case emu screen is small and it doesnt fit
     // going to Import Wallet screen and importing mnemonic
-    await element(by.id('CreateAWallet')).tap();
+    await tapAndTapAgainIfElementIsNotVisible('CreateAWallet', 'ImportWallet');
     await element(by.id('ImportWallet')).tap();
     await element(by.id('ScanImport')).tap();
 
@@ -942,20 +672,18 @@ describe('BlueWallet UI Tests', () => {
 
     await waitFor(element(by.id('UrProgressBar'))).toBeNotVisible();
 
-    for (const ur of urs) {
-      // tapping 5 times invisible button is a backdoor:
-      for (let c = 0; c <= 5; c++) {
-        await element(by.id('ScanQrBackdoorButton')).tap();
-      }
-      await element(by.id('scanQrBackdoorInput')).replaceText(ur);
-      await element(by.id('scanQrBackdoorOkButton')).tap();
-      await waitFor(element(by.id('UrProgressBar'))).toBeVisible();
-    }
+    try {
+      await scanUrParts(urs);
 
-    if (process.env.TRAVIS) await sleep(60000);
-    await sup('OK', 3 * 61000); // waiting for wallet import
-    await element(by.text('OK')).tap();
-    // ok, wallet imported
+      await waitForText('OK', 3 * 61000); // waiting for wallet import
+      await element(by.text('OK')).tap();
+    } finally {
+      if (!(await restoreSynchronizationIfAnimatedQrClosed())) {
+        console.warn('[detox] leaving sync disabled after multisig import: animated QR/scanner still open');
+      }
+    }
+    await scrollUpOnHomeScreen();
+    // ok, wallet imported — left the UR / QR import UI
 
     // lets go inside wallet
     const expectedWalletLabel = 'Multisig Vault';
@@ -963,305 +691,638 @@ describe('BlueWallet UI Tests', () => {
 
     // sending...
 
+    await waitForId('SendButton');
     await element(by.id('SendButton')).tap();
 
+    await waitForId('AddressInput');
     await element(by.id('AddressInput')).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('BitcoinAmountInput')).typeText('0.0005\n');
+    await element(by.id('BitcoinAmountInput')).replaceText('0.0005');
+    await element(by.id('BitcoinAmountInput')).tapReturnKey();
+    await waitForKeyboardToClose();
 
     // setting fee rate:
-    const feeRate = 1;
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText(feeRate + '');
-    await element(by.text('OK')).tap();
+    const feeRate = 3;
+    await setCustomFeeRate(feeRate);
 
-    if (process.env.TRAVIS) await sleep(5000);
-    try {
-      await element(by.id('CreateTransactionButton')).tap();
-    } catch (_) {}
+    await element(by.id('CreateTransactionButton')).tap();
 
     await waitFor(element(by.id('ItemUnsigned'))).toBeVisible();
     await waitFor(element(by.id('ItemSigned'))).toBeNotVisible(); // not a single green checkmark
 
+    await waitForId('ProvideSignature');
     await element(by.id('ProvideSignature')).tap();
-    await element(by.id('CosignedScanOrImportFile')).tap();
+    await waitFor(element(by.id('CosignedScanOrImportFile')))
+      .toBeVisible()
+      .whileElement(by.id('PsbtMultisigQRCodeScrollView'))
+      .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
 
-    const ursSignedByColdcard = [
-      'UR:BYTES/1OF3/AZ7UYD5YRTJGJHEPJC045UPYV6SRFURJALR0968WCXHP0ZZ9HK0SV8YW98/TYP6XURNVF607QGQ05PQQQQQQ89FQE9NVDRHTESWDDWCDCAMW53Z2H5U50T6ZRT2JVDQF3Y4QCJESQQQQQQQPLLLLLLSY5XRQQQQQQQQQQTQQ9R75WZLX547D94TPAHFFG8WPC7X6JC555C7U5QQQQQQQQQZYQPQTAH0P50D4QLFTN049K7LLDCWH7CS3ZKJY9G8XEGV63P308HSH9ZSQQQQQQQQZQ82QGQQQQQQQYQUWDNXP9500ELRFUSTVYLPAQJC34GUCHG52MH2665NTY5WSCJS72GPQQQQQQQPQQQGQQJS4YQSQQQQQQQZYQPQY8RVFMEZUPXNJSKTRUVR389TNY9XLLX7JNYE08K5FJP5R8A2UFN6TYSZQQQQQQQQZCQPFRSXCZANQ56CMLH79RF2KUUEZTAXF7QE6QJ8XPZQYGPSL9CGL7X73GC8MACPM7SNEHE2FCAP5LRUG436ZNX6YF39R7E5Y5PZQ4CAXM6KQM64TAC99DCV6THY7U9S4VL8N5XR53FX55WLPQSG4H86QYSSYUSJAUY6JC734K9PDVN9C72HFZ84ELQ9E4W8GP66RAQ2HQY3YRH8QQQQQQQPQY44P2GPQQQQQQQQYGQZQGWXCNHJ9CZD89PVK8CC8ZW2HXG2DL7DA9XFJ70DGNYRGX',
-      'UR:BYTES/2OF3/AZ7UYD5YRTJGJHEPJC045UPYV6SRFURJALR0968WCXHP0ZZ9HK0SV8YW98/064CN8YGPQXR4WY5H9Q3AE3PTAKH7XX0ZET9N09T8UFWJX9NXA59L7APH8X2ERGUCYGQ3QFQ4CKRKRQP9ZC7T85KSRA46NT9FYEKCLPZQ9X7RNA3QL9MS4Y0XSYGQSNZX89397SCJFJ4AP9UAS7PX5R0RMDTQN6YLGKPT53D05LN7QGCQSZP282GSSXR4WY5H9Q3AE3PTAKH7XX0ZET9N09T8UFWJX9NXA59L7APH8X2ERYYPN4DHVYFGS5VWQ69YPL8DE0DRZPSNPH84FTN4QK7UWHNPZP4SDQPZJ4C3QVQCW4CJJU5Z8HXY90K6LCCEUT9VKDU4VL396GCKVMKSHLM5XUUETYVWPDRWKQVCQQQYQQQQQPQQQQQQGQQSQQZQQQQQQQQPSQQQQYGRQXW4KAS39ZZ33CRG5S8UAH9A5VGXZVXU749WW5ZMM367VYGXKP5QYRNFHATVGXQQQPQQQQQQGQQQQQZQQYQQQSQQQQQQQQVQQQQQQQQQSZ36JYYP33R60ZM9YYRTYN73MJKP6UZQANNWM7GRRMX067ATJGTQG0EZ0CDFPQDP6C5KEPNKKXMNPYYPVRWLRWVQ76ZKKPKAH9K84NZRE00DMXZHGC54WYGPQXXY0FUTV5SSDVJ068W2C8TSGRKWDM0EQV0VELTM4',
-      'UR:BYTES/3OF3/AZ7UYD5YRTJGJHEPJC045UPYV6SRFURJALR0968WCXHP0ZZ9HK0SV8YW98/WFPVPPLYFLP4RNFHATVGXQQQPQQQQQQGQQQQQZQQYQQQSQQSQQQQQQQQQQPZQGP58TZJMYXW6CMWVYSS9SDMUDESRMG26CXMKUKC7KVG09AAHVC2ARQUZ6XAVQESQQQGQQQQQZQQQQQQSQPQQQYQQYQQQQQQQQQQQQQH8NSKY',
+    await tapAndTapAgainIfElementIsNotVisible('CosignedScanOrImportFile', 'ScanQrBackdoorButton');
+
+    const ursSignedByPassport = [
+      'UR:CRYPTO-PSBT/22-4/LPCMAACFAXPLCYZTVYVOPKHDWPHKAXPYJOIHIDHNJSATRTSWEYGUHDURWYDECAGLAAHTTBHTFZFPWDRTLROXLUEHCXAHJTIHTEHDHKTEVTOTIOWFSKGEOSCFFLDRGLFTCYKELSRDNSHYGLLEVYIDGYZOEEDAAOENHGASFDHFVWNSATVYCFETATZSFROXFPMHGUJNWDSPNYMHHGPAIMGYURAYCXLEZEZSCLKBJZLFSRAOOYMSYNCEHDOSPYGTTDSODRSKLALBCAVYBNOLOEGSOYVOVLMWFDPFHGBAVDAEAEAEADADWMDTGDPTADAEADADSTENFYASFDTBCLDINBAOHFHYTPPKWYMSSNDKHKKNUOIELPDRKTOYHPCFCSWNFXPKFZNEPKVOIOCNAOAXMNPSKPLTGYFLRHLOHGUYKISWBWVEGUGMLAAYDLLDLSAAVDTDSADLIDFXYLKKFYURMTOXLKMDRSTYTERSJNHSBDPSGOGWJKJESTWLZCTKGE',
+      'UR:CRYPTO-PSBT/52-4/LPCSEEAACFAXPLCYZTVYVOPKHDWPPECPWPHNLBGMLDGOMWJYMDASCFYTOEGRTDGMZOCXFGFEGOSPBDSBISPKCNNYNBIORDRLRTRTHGAAHLGDFWJTVWCEYKGLVEIODSYKKNMSBGNYSAZEZEADGHSAAEAEAECPAMAXCSPLEHGDWFSAGETNWLPRECKOSKDWURMKMYSOASBEBDBNLBFMESCHZEVSJTJKDNADCEENTDROWFVYWEPDRNMDSNYKPMRYZMRLMNRYPAAYBKTDCLGDJKIYBNTYFXECMKWFLSWFWPCPGYBKEHSETTOECANTRHKGFGCLSROLMYLKNSOLHGGDHPOXWPMWCKLYETCLMWAMIDISHKKPJTWDHFPTECMOBALNDABSPTAXAEAELAAEADAEAELSAOGDPTAEAHFLGMCLAXDWPLAHBSMTLSHFPKRLMTIYLRYATNLGPLWFLYHFTOTLRDWZHKBWLAHNFNCPWTIMRFLUVYHLBWKBCXGYNLFYDPOL',
+      'UR:CRYPTO-PSBT/76-4/LPCSGSAACFAXPLCYZTVYVOPKHDWPBKEHRTTTFDCTNTRHKGFGCXSAHSRHWDMDTONBRLROWMSFCPBTHNTIAAGMPLAEAECPAOAXFXPSGMTABNWEIAJTHSCLAOSERKVLJKADWEBKTBBTRKJPTPYKMKLTMSRYRKDYPLLKCECMLGTBAXDYAEAELAAEAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAECPAOAXCSMYGWCMSGFWBTIENEOTRHHDFTVTLYTASNUYWZAMFSNLZSYLHGDKDWAYKBFYZTECCETEKBPMLODYAEAELAAEAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEADADFLGMCLAXCSMYGWCMSGFWBTIENEOTRHHDFTVTLYTASNUYWZAMFSNLZSYLHGDKDWAYKBFYZTECCLAXFXPSGMTABNWEIAJTHSCLAOSERKVLJKADWEBKTBBTRKJPTPYKMKLTMSRYRKDYPLLKGMPLAEAEAEWLCMNTPF',
+      'UR:CRYPTO-PSBT/416-4/LPCFADNBAACFAXPLCYZTVYVOPKHDWPONBWDWPACLGTAEIDWLWZBAZODNCSMSEHZELBIYDLMWCSHDIADKNYWNZSSGPKVEFLMKLRKNCELEDAMYEMBYKIJKFNDEDMIAHPLBRDPMLTROWMFNWSLTROCMIOYKWPFZDSLGLGDKWSOYPFAHMODAMYENSAIOSEGAZEEHTSLBKGOEDMWZUTRFNYJEKIPEEMIYJSOTUEZERORFPSGRPABSSKLOGOONAECAGRSFBDLRWFEMLNSALRCWZOWNLPHNPTNSLPJTKBMTEYNSISTAFTEHSEGDOTENSNMHKNFGCLFXOXMYPLCELTKOMTNEGRTOJYGURHKGPMTAFHHKWPKIOTJPGWVSKNSKSSFTOYPTKKSGSRFGIORHMDDAFHNYKTHPCPOTKEGELANNLEWEGMJEKPIYGYSFECJNCWFNRYVLTBTBWPHTKBISTLRLDEMWADCWMNKTTARKDRJSZCJPLRCNFSHGNEGAMTYLVLGOWS',
     ];
 
-    for (const ur of ursSignedByColdcard) {
-      // tapping 5 times invisible button is a backdoor:
-      for (let c = 0; c <= 5; c++) {
-        await element(by.id('ScanQrBackdoorButton')).tap();
+    // Keep sync disabled across animated QR cosign screens — re-enabling here
+    // waits on pending layer animations and can hang the suite.
+    try {
+      await scanUrParts(ursSignedByPassport);
+      await waitFor(element(by.id('ItemSigned')))
+        .toBeVisible()
+        .withTimeout(30_000);
+      await waitForId('ProvideSignature');
+      await element(by.id('ProvideSignature')).tap();
+      // Wait for the cosign QR screen to mount before scrolling — with sync off
+      // after UR scans, whileElement(...).scroll can race the navigation.
+      await waitFor(element(by.id('PsbtMultisigQRCodeScrollView')))
+        .toBeVisible()
+        .withTimeout(30_000);
+      await waitFor(element(by.id('CosignedScanOrImportFile')))
+        .toBeVisible()
+        .whileElement(by.id('PsbtMultisigQRCodeScrollView'))
+        .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+      await tapAndTapAgainIfElementIsNotVisible('CosignedScanOrImportFile', 'ScanQrBackdoorButton');
+
+      const urSignedByPassportAndKeystone = [
+        'UR:CRYPTO-PSBT/105-2/LPCSINAOCFAXOLCYSBLUFDHSHKADTEHKAXOTJOJKIDJYZMADAEKIAOAEAEAEADSGMHIEQDIAFLKPVABAJEHLLNVLRKKPCPDAHYNSOTTSOYBTIMMUCYAASSMDAMDAMKAEAEAEAEAEZMZMZMZMAOGDSRAEAEAEAEAEAECMAEBBKBOTLPWFGMRNINIMPFYNWLGEBAVTVLSWTYPAGEGUWFVLAEAEAEAEAEAECPAECXHEJTWTTTWEPDFMMDSNYKDPRYZMRLBARSPAAYLETDCLGDJKIHBNTYFXCHNNWTRHFEAEAEAEAEAEADAEWDAOAEAEAEAEADADSTENIYASISYLVDVLGWCXRPBWVYVSDALOTLCESKTTFEJTWDTBPTECMOMNLNDABSDTADAEAEAEAEADAEAELAAOGDPTADAEAEAEAEAECPAECXCLSWSSWSCPVTGTESFWSBCTCSETNSPYNLBKJLZTUEMWSOMSNNTYGSLSFPNEPKVOIOONMOAOAEAEAEAEAECMAEBBMNAMRTRKDYGUHDURWSVOLGDRRLESMEDLOLGWLYNTAOFLDYFYAOCXDYYTJOMYYAUELEDYKIYLADUROYFNURDRGLFTCYKEKEFEIAOYGSTNCPIDGYZOEEDAAOCXHGCAENYKHNJLGOHEJOGMRLBNTDWYGWJOPFPYFMKKTISROXGMIMGYURAYCXLEUOZSADCLAOJPBGWSASPTIATTPMLECMPRIHSTMDJYLOYKTKRTHHTLSTFZKPOYWKBKROASBGBAVDAEAEAEAEADADDNGDPTADAEAEAEAEAECPAECXCLSWSSWSCPVTGTESFWSBCTCSETNSPYNLBKJLZTUEMWSOMSNNTYGSLSFPNEPKVOIOCPAOAXFTRPWPCPGYBKEHRTTTFDCTNTRHKGFGCXSAHSRHWDMDTONBRLROWMSFCPBTHNTIAAFLDYFYAOCXISRERKHDRDGAPMATEHJLFL',
+        'UR:CRYPTO-PSBT/158-2/LPCSNNAOCFAXOLCYSBLUFDHSHKADTEZECFFTHDETNBADMOCLINLNOSOXZEYKGDPYTPKTRETNURTIZOPDAOCXIAAOWETTJKMDUOSBONAASWNLMERLZSGLCYCTGAKBDAFHGHWKMTRSNLAAYKFWWPRSADADAHFLGMCLAXBAPLDADMGDFLRHLOHGUYHESWEOSKMDMTJLDRTKSSRDFGDWSNTNCHZEVSJTJKDNCNCLAXFTRPWPCPGYBKEHRTTTFDCTNTRHKGFGCXSAHSRHWDMDTONBRLROWMSFCPBTHNTIAAGMPLCPAMAXBAPLDADMGDFLRHLOHGUYHESWEOSKMDMTJLDRTKSSRDFGDWSNTNCHZEVSJTJKDNCNCECMLGTBAXDYAEAELAAEAEAELAAEAEAELAAOAEAELAAEAEAEAEAXAEAEAECPAMAXFTRPWPCPGYBKEHRTTTFDCTNTRHKGFGCXSAHSRHWDMDTONBRLROWMSFCPBTHNTIAACETEKBPMLODYAEAELAAEAEAELAAEAEAELAAOAEAELAAEAEAEAEAXAEAEAEAEAEADADFLGMCLAXCSMYGWCMSGFWBTIENEOTRHHDFTVTLYTASNUYWZAMFSNLZSYLHGDKDWAYKBFYZTECCLAXFXPSGMTABNWEIAJTHSCLAOSERKVLJKADWEBKTBBTRKJPTPYKMKLTMSRYRKDYPLLKGMPLCPAOAXCSMYGWCMSGFWBTIENEOTRHHDFTVTLYTASNUYWZAMFSNLZSYLHGDKDWAYKBFYZTECCETEKBPMLODYAEAELAAEAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAECPAOAXFXPSGMTABNWEIAJTHSCLAOSERKVLJKADWEBKTBBTRKJPTPYKMKLTMSRYRKDYPLLKCECMLGTBAXDYAEAELAAEAEAELAAEAEAELAAOAEAELAADAEAEAEAEAEAEAEAENNHKLKUO',
+      ];
+
+      await scanUrParts(urSignedByPassportAndKeystone);
+      await waitFor(element(by.id('ExportSignedPsbt')))
+        .toBeVisible()
+        .withTimeout(30_000);
+
+      await element(by.id('PsbtMultisigConfirmButton')).tap();
+    } finally {
+      if (!(await restoreSynchronizationIfAnimatedQrClosed())) {
+        console.warn('[detox] leaving sync disabled after UR cosign: animated QR/scanner still open');
       }
-      await element(by.id('scanQrBackdoorInput')).replaceText(ur);
-      await element(by.id('scanQrBackdoorOkButton')).tap();
-      await waitFor(element(by.id('UrProgressBar'))).toBeVisible();
     }
-
-    await waitFor(element(by.id('ItemSigned'))).toBeVisible(); // one green checkmark visible
-
-    await element(by.id('ProvideSignature')).tap();
-    await element(by.id('CosignedScanOrImportFile')).tap();
-
-    const urSignedByColdcardAndCobo = [
-      'UR:BYTES/1OF3/CL7WUCY4FVHCWAA0TRRKJ0A5CA3JZTYP2L9PS2ZMPUG59ARUW2US09Z73L/TYP5CURNVF607QGQ05PQQQQQQ89FQE9NVDRHTESWDDWCDCAMW53Z2H5U50T6ZRT2JVDQF3Y4QCJESQQQQQQQPLLLLLLSY5XRQQQQQQQQQQTQQ9R75WZLX547D94TPAHFFG8WPC7X6JC555C7U5QQQQQQQQQZYQPQTAH0P50D4QLFTN049K7LLDCWH7CS3ZKJY9G8XEGV63P308HSH9ZSQQQQQQQQZQ82QGQQQQQQQYQUWDNXP9500ELRFUSTVYLPAQJC34GUCHG52MH2665NTY5WSCJS72GPQQQQQQQPQQQGQQJS4YQSQQQQQQQZYQPQY8RVFMEZUPXNJSKTRUVR389TNY9XLLX7JNYE08K5FJP5R8A2UFN6TYSZQQQQQQQQZCQPFRSXCZANQ56CMLH79RF2KUUEZTAXF7QE6QJ8XPZQYGPSL9CGL7X73GC8MACPM7SNEHE2FCAP5LRUG436ZNX6YF39R7E5Y5PZQ4CAXM6KQM64TAC99DCV6THY7U9S4VL8N5XR53FX55WLPQSG4H86QYSSYUSJAUY6JC734K9PDVN9C72HFZ84ELQ9E4W8GP66RAQ2HQY3YRH8QQQQQQQPQY44P2GPQQQQQQQQYGQZQGWXCNHJ9CZD89PVK8CC8ZW2HXG2DL7DA9XFJ70DGNYRGX',
-      'UR:BYTES/2OF3/CL7WUCY4FVHCWAA0TRRKJ0A5CA3JZTYP2L9PS2ZMPUG59ARUW2US09Z73L/064CN8QYYDKPQQGUCYGQ3QFQ4CKRKRQP9ZC7T85KSRA46NT9FYEKCLPZQ9X7RNA3QL9MS4Y0XSYGQSNZX89397SCJFJ4AP9UAS7PX5R0RMDTQN6YLGKPT53D05LN7QGCQ5SVZ9QGSSP5QHQ4KYKXRNW60UDHHKQVXK0M9XNETCY9P5EA2JUFVU0YTYNJZAQGSZQAYTRQWNMLYTLYL9UN4V4TZ6LPU4YYJNKRJLSZDNPAQRXR90LEQPGAFZZQCW4CJJU5Z8HXY90K6LCCEUT9VKDU4VL396GCKVMKSHLM5XUUETYVSSXW4KAS39ZZ33CRG5S8UAH9A5VGXZVXU749WW5ZMM367VYGXKP5QY22HQQQQPQ9R4YGGRRZ8579K2GGXKF8ARH9VR4CYPM8XAHUSX8KVL4A6HYSKQSLJYLS6JZQ6R43FDJR8DVDHXZGGZCXA7XUCPA59DVRDMWTV0TXY8J77MKV9W33F2UGSZQVVG7NCKEFPQ6EYL5WU4SWHQS8VUMKLJQC7EN7HH2UJZCZR7GN7R28XN06KCSVQQQZQQQQQQSQQQQQYQQGQQPQQPQQQQQQQQQQQZYQSRGWK99KGVA43KUCFPQTQMHCMNQ8KS44SDHDED3AVCS7TMMWES46XPC95D6CPNQQQQSQQQQQYQQQQQ',
-      'UR:BYTES/3OF3/CL7WUCY4FVHCWAA0TRRKJ0A5CA3JZTYP2L9PS2ZMPUG59ARUW2US09Z73L/PQQZQQQGQQGQQQQQQQQQQQQQGND7FE',
-    ];
-
-    for (const ur of urSignedByColdcardAndCobo) {
-      // tapping 5 times invisible button is a backdoor:
-      for (let c = 0; c <= 5; c++) {
-        await element(by.id('ScanQrBackdoorButton')).tap();
-      }
-      await element(by.id('scanQrBackdoorInput')).replaceText(ur);
-      await element(by.id('scanQrBackdoorOkButton')).tap();
-      await waitFor(element(by.id('UrProgressBar'))).toBeVisible();
-    }
-
-    await waitFor(element(by.id('ExportSignedPsbt'))).toBeVisible();
-
-    await element(by.id('PsbtMultisigConfirmButton')).tap();
 
     // created. verifying:
-    await yo('TransactionValue');
-    expect(element(by.id('TransactionValue'))).toHaveText('0.0005');
+    await waitForId('TransactionValue');
+    await expect(element(by.id('TransactionValue'))).toHaveText('0.0005');
     await element(by.id('TransactionDetailsButton')).tap();
 
     const txhex = await extractTextFromElementById('TxhexInput');
 
     const transaction = bitcoin.Transaction.fromHex(txhex);
-    assert.ok(transaction.ins.length === 1 || transaction.ins.length === 2); // depending on current fees gona use either 1 or 2 inputs
+    assert.ok(transaction.ins.length === 1);
     assert.strictEqual(transaction.outs.length, 2);
     assert.strictEqual(bitcoin.address.fromOutputScript(transaction.outs[0].script), 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl'); // to address
-    assert.strictEqual(transaction.outs[0].value, 50000);
+    assert.strictEqual(transaction.outs[0].value, 50000n);
 
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 
-  it('can manage UTXO', async () => {
-    const lockFile = '/tmp/travislock.' + hashIt(jasmine.currentTest.fullName);
-    if (process.env.TRAVIS) {
-      if (require('fs').existsSync(lockFile))
-        return console.warn('skipping', JSON.stringify(jasmine.currentTest.fullName), 'as it previously passed on Travis');
+  it('can discover wallet account and import it', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t7');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t6'), 'as it previously passed on Travis');
     }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right'); // in case emu screen is small and it doesnt fit
+    // going to Import Wallet screen and importing mnemonic
+    await tapAndTapAgainIfElementIsNotVisible('CreateAWallet', 'ScrollView');
+    await waitFor(element(by.id('ImportWallet')))
+      .toBeVisible()
+      .whileElement(by.id('ScrollView'))
+      .scroll(500, 'down'); // in case emu screen is small and it doesnt fit
+    await element(by.id('ImportWallet')).tap();
+    await element(by.id('MnemonicInput')).typeText('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong');
+    await tapIfTextPresent('Done');
+    await element(by.id('HeaderMenuButton')).tap();
+    await expect(element(by.text('Search accounts'))).toBeVisible();
+    await element(by.text('Passphrase')).tap();
+    await element(by.id('DoImport')).tap();
 
-    await helperImportWallet(
-      'zpub6qoWjSiZRHzSYPGYJ6EzxEXJXP1b2Rj9syWwJZFNCmupMwkbSAWSBk3UvSkJyQLEhQpaBAwvhmNj3HPKpwCJiTBB9Tutt46FtEmjL2DoU3J',
-      'Imported Watch-only',
-      '0.00105526 BTC',
+    // cancel import and start over
+    await waitFor(element(by.text('Cancel')))
+      .toBeVisible()
+      .withTimeout(10000);
+    await element(by.text('Cancel')).tap();
+    await element(by.id('DoImport')).tap();
+    await waitFor(element(by.text('OK')))
+      .toBeVisible()
+      .withTimeout(10000);
+    await element(by.text('OK')).tap();
+
+    // wait for discovery to be completed
+    await waitFor(element(by.text("m/84'/0'/0'")))
+      .toBeVisible()
+      .withTimeout(300 * 1000);
+    await expect(element(by.text("m/44'/0'/0'"))).toBeVisible();
+    await expect(element(by.id('Loading'))).not.toBeVisible();
+
+    // open custom derivation path screen and import the wallet
+    await element(by.id('CustomDerivationPathButton')).tap();
+    await element(by.id('DerivationPathInput')).clearText();
+    await element(by.id('DerivationPathInput')).typeText("m/44'/0'/0'\n");
+    await waitForKeyboardToClose();
+    await waitFor(element(by.text('Found'))) // wait for discovery to be completed
+      .toExist()
+      .withTimeout(300 * 1000);
+    await element(by.text('Found')).tap();
+    await element(by.id('ImportButton')).tap();
+    await element(by.text('OK')).tap();
+
+    // go to wallet and check derivation path
+    await element(by.id('Imported HD Legacy (BIP44 P2PKH)')).tap();
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.text('Advanced')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(150, 'down');
+    await element(by.text('Advanced')).tap();
+    await waitFor(element(by.text("m/44'/0'/0'")))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
+  });
+
+  it('can create wallet, and use main screen SCAN button to scan address', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t8');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t8'), 'as it previously passed on Travis');
+    }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { notifications: 'YES', camera: 'YES' } }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
+
+    await helperCreateWallet();
+    await tapAndTapAgainIfElementIsNotVisible('HomeScreenScanButton', 'ScanQrBackdoorButton');
+    await scanText('bitcoin:bc1qzrtn3xwlunlrm0n0uu23lr00gmdx4lnlavdy75');
+    await waitForId('AddressInput');
+    await expect(element(by.id('AddressInput'))).toHaveText('bc1qzrtn3xwlunlrm0n0uu23lr00gmdx4lnlavdy75');
+
+    // now, gona import second wallet (ln) and test bip21 with both onchain and offchain present
+
+    await goBack();
+    await scrollUpOnHomeScreen();
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right'); // in case emu screen is small and it doesnt fit
+    // going to Import Wallet screen and importing mnemonic
+    await tapAndTapAgainIfElementIsNotVisible('CreateAWallet', 'ImportWallet');
+    await element(by.id('ImportWallet')).tap();
+    await element(by.id('ScanImport')).tap();
+    await scanText('lndhub://a3b4c9109408a043d1ea:ec5a888596b2c45729d1@https://kek.lol');
+    await waitForText('OK', 30_000); // waiting for wallet import
+    await element(by.text('OK')).tap();
+
+    // imported
+
+    await tapAndTapAgainIfElementIsNotVisible('HomeScreenScanButton', 'ScanQrBackdoorButton');
+    await scanText(
+      'lightning:lnbc1p090vrqpp5yxpd5wjtln4r874a9grkpr772cs0uyn7ayva3ypleyut7z0a4rgsdpu235hqurfdcsx7an9wf6x7undv4h8ggpgw35hqurfdchx6eff9p6nzvfc8q5scqzpgxqyz5vqcy30v2txquuh06h6946pal4dlm4hyujqv8ec3cunetf46gfydpxswedv4sr2rlg8dwpcg3fq9gah3j42373w366e6yau37t30amp5zqqftd004',
+    );
+    await waitForId('AddressInput');
+    await expect(element(by.id('AddressInput'))).toHaveText(
+      'lnbc1p090vrqpp5yxpd5wjtln4r874a9grkpr772cs0uyn7ayva3ypleyut7z0a4rgsdpu235hqurfdcsx7an9wf6x7undv4h8ggpgw35hqurfdchx6eff9p6nzvfc8q5scqzpgxqyz5vqcy30v2txquuh06h6946pal4dlm4hyujqv8ec3cunetf46gfydpxswedv4sr2rlg8dwpcg3fq9gah3j42373w366e6yau37t30amp5zqqftd004',
     );
 
-    // refresh transactions
-    await element(by.id('refreshTransactions')).tap();
-    await waitFor(element(by.id('NoTxBuyBitcoin')))
-      .not.toExist()
-      .withTimeout(300 * 1000);
+    // ok, time to test wallets selector
+    if (device.getPlatform() === 'android') {
+      await goBack();
+    } else {
+      // on ios we dont have close or back button on this screen, so just use pull to close
+      await element(by.text('Send')).swipe('down', 'fast', 0.9);
+    }
+    await waitForId('WalletsList');
+    await tapAndTapAgainIfElementIsNotVisible('HomeScreenScanButton', 'ScanQrBackdoorButton');
+    await scanText(
+      'bitcoin:1DamianM2k8WfNEeJmyqSe2YW1upB7UATx?amount=0.000001&lightning=lnbc1u1pwry044pp53xlmkghmzjzm3cljl6729cwwqz5hhnhevwfajpkln850n7clft4sdqlgfy4qv33ypmj7sj0f32rzvfqw3jhxaqcqzysxq97zvuq5zy8ge6q70prnvgwtade0g2k5h2r76ws7j2926xdjj2pjaq6q3r4awsxtm6k5prqcul73p3atveljkn6wxdkrcy69t6k5edhtc6q7lgpe4m5k4',
+    );
 
-    // change note of 0.001 tx output
-    await element(by.text('0.001')).atIndex(0).tap();
-    await element(by.text('details')).tap();
-    await expect(element(by.text('49944e90fe917952e36b1967cdbc1139e60c89b4800b91258bf2345a77a8b888'))).toBeVisible();
-    await element(by.type('android.widget.EditText')).typeText('test1');
-    await element(by.text('Save')).tap();
-    await element(by.text('OK')).tap();
+    await waitForId('SelectWalletsList');
+    await element(by.text('Imported Lightning')).tap();
+    await waitForId('AddressInput');
+    await expect(element(by.id('AddressInput'))).toHaveText(
+      'lnbc1u1pwry044pp53xlmkghmzjzm3cljl6729cwwqz5hhnhevwfajpkln850n7clft4sdqlgfy4qv33ypmj7sj0f32rzvfqw3jhxaqcqzysxq97zvuq5zy8ge6q70prnvgwtade0g2k5h2r76ws7j2926xdjj2pjaq6q3r4awsxtm6k5prqcul73p3atveljkn6wxdkrcy69t6k5edhtc6q7lgpe4m5k4',
+    ); // send screen, and ln invoice is prefilled!
 
-    // back to wallet screen
-    await device.pressBack();
-    await device.pressBack();
+    // now again, but chosing onchain
 
-    // open CoinControl
-    await element(by.id('SendButton')).tap();
-    await element(by.text('OK')).tap();
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('CoinControl')).tap();
-    await waitFor(element(by.id('Loading'))) // wait for outputs to be loaded
-      .not.toExist()
-      .withTimeout(300 * 1000);
-    await expect(element(by.text('test1')).atIndex(0)).toBeVisible();
+    if (device.getPlatform() === 'android') {
+      await goBack();
+    } else {
+      // on ios we dont have close or back button on this screen, so just use pull to close
+      await element(by.text('Send')).swipe('down', 'fast', 0.9);
+    }
+    await waitForId('WalletsList');
+    await tapAndTapAgainIfElementIsNotVisible('HomeScreenScanButton', 'ScanQrBackdoorButton');
+    await scanText(
+      'bitcoin:1DamianM2k8WfNEeJmyqSe2YW1upB7UATx?amount=0.000001&lightning=lnbc1u1pwry044pp53xlmkghmzjzm3cljl6729cwwqz5hhnhevwfajpkln850n7clft4sdqlgfy4qv33ypmj7sj0f32rzvfqw3jhxaqcqzysxq97zvuq5zy8ge6q70prnvgwtade0g2k5h2r76ws7j2926xdjj2pjaq6q3r4awsxtm6k5prqcul73p3atveljkn6wxdkrcy69t6k5edhtc6q7lgpe4m5k4',
+    );
 
-    // change output note and freeze it
-    await element(by.text('test1')).atIndex(0).tap();
-    await element(by.id('OutputMemo')).replaceText('test2');
-    await element(by.type('android.widget.CompoundButton')).tap(); // freeze switch
-    await device.pressBack(); // closing modal
-    await expect(element(by.text('test2')).atIndex(0)).toBeVisible();
-    await expect(element(by.text('Freeze')).atIndex(0)).toBeVisible();
+    await waitForId('SelectWalletsList');
+    await element(by.text('cr34t3d')).tap();
+    await waitForId('AddressInput');
+    await expect(element(by.id('AddressInput'))).toHaveText('1DamianM2k8WfNEeJmyqSe2YW1upB7UATx'); // send screen, and ONCHAIN invoice is prefilled!
+    await expect(element(by.id('BitcoinAmountInput'))).toHaveText('0.000001');
 
-    // use frozen output to create tx using "Use coin" feature
-    await element(by.text('test2')).atIndex(0).tap();
-    await element(by.id('UseCoin')).tap();
-    await element(by.id('AddressInput')).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('sendMaxButton')).tap();
-    await element(by.text('OK')).tap();
-    // setting fee rate:
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText('1');
-    await element(by.text('OK')).tap();
+    // let's test Azteco voucher scanning now, while we have a wallet
+    await goBack();
+    await waitForId('WalletsList');
+    await tapAndTapAgainIfElementIsNotVisible('HomeScreenScanButton', 'ScanQrBackdoorButton');
+    await scanText('https://azte.co/redeem?code=1111222233334444');
+    await waitForId('AztecoCode');
+    await expect(element(by.id('AztecoCode'))).toBeVisible();
 
-    await element(by.id('CreateTransactionButton')).tap();
-    await yo('TextHelperForPSBT');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
+  });
 
-    const psbthex1 = await extractTextFromElementById('PSBTHex');
-    const psbt1 = bitcoin.Psbt.fromHex(psbthex1);
-    assert.strictEqual(psbt1.txOutputs.length, 1);
-    assert.strictEqual(psbt1.txOutputs[0].address, 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    assert.strictEqual(psbt1.txOutputs[0].value, 99808);
-    assert.strictEqual(psbt1.data.inputs.length, 1);
-    assert.strictEqual(psbt1.data.inputs[0].witnessUtxo.value, 100000);
+  it('can create wallet and delete wallet', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t9');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t8'), 'as it previously passed on Travis');
+    }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true }); // reinstalling the app just for any case to clean up app's storage
+    await waitForId('WalletsList');
+    await helperCreateWallet();
+    // nop
+    await helperDeleteWallet('cr34t3d');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
+  });
 
-    // back to wallet screen
-    await device.pressBack();
-    await device.pressBack();
+  it('can provide dice entropy, undo rolls, mix it with system RNG and see provided bytes on Add Wallet screen', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t_entropy');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile))
+        return console.warn('skipping', JSON.stringify('t_entropy'), 'as it previously passed on Travis');
+    }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true });
+    await waitForId('WalletsList');
 
-    // create tx with unfrozen input
-    await element(by.id('SendButton')).tap();
-    await element(by.id('AddressInput')).replaceText('bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    await element(by.id('advancedOptionsMenuButton')).tap();
-    await element(by.id('sendMaxButton')).tap();
-    await element(by.text('OK')).tap();
-    // setting fee rate:
-    await element(by.id('chooseFee')).tap();
-    await element(by.id('feeCustom')).tap();
-    await element(by.type('android.widget.EditText')).typeText('1');
-    await element(by.text('OK')).tap();
+    // open Add Wallet screen
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right');
+    await element(by.id('CreateAWallet')).tap();
+    await waitForId('WalletNameInput');
+    await element(by.id('WalletNameInput')).replaceText('entropy1');
+    await waitForId('ActivateBitcoinButton');
+    await element(by.id('ActivateBitcoinButton')).tap();
 
-    await element(by.id('CreateTransactionButton')).tap();
-    await yo('TextHelperForPSBT');
+    // header menu -> Provide entropy via dice rolls -> 12 words
+    await element(by.id('HeaderMenuButton')).tap();
+    await element(by.text('Provide entropy via dice rolls')).tap();
+    await element(by.text('12 words')).tap();
 
-    const psbthex2 = await extractTextFromElementById('PSBTHex');
-    const psbt2 = bitcoin.Psbt.fromHex(psbthex2);
-    assert.strictEqual(psbt2.txOutputs.length, 1);
-    assert.strictEqual(psbt2.txOutputs[0].address, 'bc1q063ctu6jhe5k4v8ka99qac8rcm2tzjjnuktyrl');
-    assert.strictEqual(psbt2.txOutputs[0].value, 5334);
-    assert.strictEqual(psbt2.data.inputs.length, 1);
-    assert.strictEqual(psbt2.data.inputs[0].witnessUtxo.value, 5526);
+    // BIP39: each seed word encodes 11 bits, so two leading "abandon" words require the first 22 bits
+    // of entropy to be zero. We provide 28 zero bits using the zero-value input of every tab: coin
+    // heads = 1 zero bit, d6 "1" = 2 zero bits, d20 "1" = 4 zero bits. 28 is NOT a multiple of 8, so
+    // convertToBuffer trims the surplus 4 bits down to 3 whole bytes — this exercises the excess-bit
+    // trimming path. All bits are zero, so the seed still starts "abandon abandon".
 
-    process.env.TRAVIS && require('fs').writeFileSync(lockFile, '1');
+    // d6 tab is active by default; switch to the coin tab
+    await waitForId('Tab0');
+    await element(by.id('Tab0')).tap();
+    await waitForId('CoinFlip0');
+    for (let i = 0; i < 4; i++) {
+      await element(by.id('CoinFlip0')).tap();
+    }
+    assert.ok((await extractTextFromElementById('EntropyCounter')).includes(' 4 of 128 bits'));
+
+    // undo removes the last flip
+    await element(by.id('UndoEntropy')).tap();
+    assert.ok((await extractTextFromElementById('EntropyCounter')).includes(' 3 of 128 bits'));
+    await element(by.id('CoinFlip0')).tap(); // back to 4 zero bits
+
+    // d6 tab: 6 rolls of "1" = 12 more zero bits
+    await element(by.id('Tab1')).tap();
+    await waitForId('Dice6Roll1');
+    for (let i = 0; i < 6; i++) {
+      await element(by.id('Dice6Roll1')).tap();
+    }
+    assert.ok((await extractTextFromElementById('EntropyCounter')).includes('16 of 128 bits'));
+
+    // d20 tab: 2 rolls of "1" = 8 more zero bits -> 24 zero bits total
+    await element(by.id('Tab2')).tap();
+    await waitForId('Dice20Roll1');
+    await element(by.id('Dice20Roll1')).tap();
+    await element(by.id('Dice20Roll1')).tap();
+    assert.ok((await extractTextFromElementById('EntropyCounter')).includes('24 of 128 bits'));
+
+    // one more d20 "1" = 4 more zero bits -> 28 bits total, NOT a multiple of 8
+    await element(by.id('Dice20Roll1')).tap();
+    assert.ok((await extractTextFromElementById('EntropyCounter')).includes('28 of 128 bits'));
+
+    // save: 28 provided bits trim to 3 whole bytes (24 bits); remaining 13 bytes come from the system RNG
+    await element(by.id('SaveEntropy')).tap();
+    await waitFor(
+      element(
+        by.text('24 bits or 3 bytes of generated entropy. Remaining 13 bytes will be obtained from the System random number generator.'),
+      ),
+    )
+      .toExist()
+      .withTimeout(10000);
+    await dismissAlertByText('OK');
+
+    // back on Add Wallet: indicator shows only the trimmed whole-byte count, not the padded total
+    await waitForId('EntropyMixedIndicator');
+    await waitForText('3 bytes of provided entropy will be mixed into your new wallet.');
+
+    // create the wallet; iOS 26 liquid glass sync workaround, same as helperCreateWallet
+    const isIOS = device.getPlatform() === 'ios';
+    if (isIOS) {
+      await device.disableSynchronization();
+    }
+    try {
+      await element(by.id('Create')).tap();
+      try {
+        await waitFor(element(by.id('PleaseBackupScrollView')))
+          .toBeVisible()
+          .withTimeout(15000);
+      } catch (_) {
+        await element(by.id('Create')).tap();
+        await waitFor(element(by.id('PleaseBackupScrollView')))
+          .toBeVisible()
+          .withTimeout(15000);
+      }
+
+      // 24 leading zero bits cover the first 22 bits of the seed entropy -> seed starts with "abandon abandon"
+      const seed = await extractTextFromElementById('Secret');
+      const words = seed.split(' ');
+      assert.strictEqual(words.length, 12);
+      assert.strictEqual(words[0], 'abandon');
+      assert.strictEqual(words[1], 'abandon');
+
+      await waitFor(element(by.id('PleasebackupOk')))
+        .toBeVisible()
+        .whileElement(by.id('PleaseBackupScrollView'))
+        .scroll(500, 'down');
+      await element(by.id('PleasebackupOk')).tap();
+      await waitForId('WalletsList');
+      await scrollUpOnHomeScreen();
+    } finally {
+      if (isIOS) {
+        await device.enableSynchronization();
+      }
+    }
+    await expect(element(by.id('WalletsList'))).toBeVisible();
+
+    await helperDeleteWallet('entropy1');
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
+  });
+
+  it('can create 2of3 multisig vault with generated keys, manage cosigners and export coordination setup; forgetting seed/restoring seed does not change receive address', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t10');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t10'), 'as it previously passed on Travis');
+    }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { camera: 'YES', notifications: 'YES' } });
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right');
+
+    // navigate to vault creation (default 2-of-3 native segwit)
+    await element(by.id('CreateAWallet')).tap();
+    await waitForId('ActivateVaultButton');
+    await element(by.id('ActivateVaultButton')).tap();
+    await element(by.id('Create')).tap();
+    // skip advanced settings, use defaults (2-of-3, native segwit)
+    await element(by.id('LetsStart')).tap();
+
+    // key 1 - generate new
+    await waitForId('VaultKeyGenerate');
+    await element(by.id('VaultKeyGenerate')).tap();
+    await waitForId('VaultKeyDone');
+    await element(by.id('VaultKeyDone')).tap();
+
+    // key 2 - generate new
+    await waitForId('VaultKeyGenerate');
+    await element(by.id('VaultKeyGenerate')).tap();
+    await waitForId('VaultKeyDone');
+    await element(by.id('VaultKeyDone')).tap();
+
+    // key 3 - import seed via scan
+    await waitForId('VaultCosignerImport3');
+    await element(by.id('VaultCosignerImport3')).tap();
+    await waitForId('ScanOrOpenFile');
+    await element(by.id('ScanOrOpenFile')).tap();
+    await scanText('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+
+    // create vault
+    await waitForId('CreateButton');
+    await element(by.id('CreateButton')).tap();
+    await waitForText('OK', 3 * 61000);
+    await tapIfTextPresent('OK');
+
+    // navigate into wallet
+    await scrollUpOnHomeScreen();
+    await waitForId('Multisig Vault');
+    await element(by.id('Multisig Vault')).tap();
+    await waitForId('ReceiveButton');
+
+    // verify wallet details
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.text('Advanced')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(150, 'down');
+    await element(by.text('Advanced')).tap();
+    await waitFor(element(by.text('2 / 3 (native segwit)')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
+
+    // test Export Coordination Setup, it has animated qrcode, that uses setInterval, so we need to disable synchronization
+    await waitFor(element(by.id('MultisigCoordinationSetup')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(150, 'down');
+    // Tap high in the row: full-width list hitboxes near the bottom edge can extend into the system nav bar on Android.
+    await element(by.id('MultisigCoordinationSetup')).tap({ x: 120, y: 18 });
+    await device.disableSynchronization();
+    await waitForId('ExportMultisigCoordinationSetupView');
+    await element(by.id('NavigationCloseButton')).atIndex(0).tap();
+    await device.enableSynchronization();
+
+    // go to receive screen and capture current receive address
+    await goBack();
+    await waitForId('ReceiveButton');
+    await element(by.id('ReceiveButton')).tap();
+    await waitForId('AddressValue');
+    const vaultReceiveAddress = await extractTextFromElementById('AddressValue');
+    assert.ok(vaultReceiveAddress && vaultReceiveAddress.length > 20);
+    await goBack();
+    await waitForId('ReceiveButton');
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.id('WalletDetailsScroll')))
+      .toBeVisible()
+      .withTimeout(20000);
+
+    console.log('vaultReceiveAddress', vaultReceiveAddress);
+
+    // test View/Edit Cosigners
+    await waitFor(element(by.id('ViewEditCosigners')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
+    // Extra scroll moves the full-width row up so its hitbox no longer overlaps the Android system nav bar.
+    await element(by.id('WalletDetailsScroll')).scroll(200, 'down');
+    await element(by.id('ViewEditCosigners')).tap();
+    await waitForText('Vault Key 1');
+    await expect(element(by.text('Vault Key 2'))).toBeVisible();
+    await waitFor(element(by.text('Vault Key 3')))
+      .toBeVisible()
+      .whileElement(by.id('ViewEditMultisigCosignersFlatList'))
+      .scroll(100, 'down');
+
+    // forget seed for cosigner 3 (replaces seed with xpub)
+    await waitFor(element(by.id('VaultCosignerForgetSeed3')))
+      .toBeVisible()
+      .whileElement(by.id('ViewEditMultisigCosignersFlatList'))
+      .scroll(100, 'down');
+    await element(by.id('VaultCosignerForgetSeed3')).tap();
+    // after forget, "I have mnemonics" button should appear for this cosigner
+    await waitFor(element(by.id('VaultCosignerImportMnemonics3')))
+      .toBeVisible()
+      .whileElement(by.id('ViewEditMultisigCosignersFlatList'))
+      .scroll(100, 'down');
+
+    // save changes
+    await waitFor(element(by.id('VaultCosignersSave')))
+      .toBeVisible()
+      .withTimeout(33000);
+    await element(by.id('VaultCosignersSave')).tap();
+    await waitForId('WalletsList');
+
+    // verify receive address remains unchanged after forgetting cosigner 3 seed
+    await scrollUpOnHomeScreen();
+    await waitForId('Multisig Vault');
+    await element(by.id('Multisig Vault')).tap();
+    await waitForId('ReceiveButton');
+    await element(by.id('ReceiveButton')).tap();
+    await element(by.text('Yes, I have.')).tap();
+    await waitForId('AddressValue');
+    const vaultReceiveAddressAfterCosignerSave = await extractTextFromElementById('AddressValue');
+    assert.strictEqual(vaultReceiveAddressAfterCosignerSave, vaultReceiveAddress);
+
+    // go back to manage keys, restore seed for cosigner 3, and save
+    await goBack();
+    await waitForId('ReceiveButton');
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.id('WalletDetailsScroll')))
+      .toBeVisible()
+      .withTimeout(20000);
+    await waitFor(element(by.id('ViewEditCosigners')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
+    // Extra scroll moves the full-width row up so its hitbox no longer overlaps the Android system nav bar.
+    await element(by.id('WalletDetailsScroll')).scroll(200, 'down');
+    await element(by.id('ViewEditCosigners')).tap();
+    await waitFor(element(by.id('VaultCosignerImportMnemonics3')))
+      .toBeVisible()
+      .whileElement(by.id('ViewEditMultisigCosignersFlatList'))
+      .scroll(100, 'down');
+    await element(by.id('VaultCosignerImportMnemonics3')).tap();
+    await waitForId('MnemonicInputSheet');
+    await element(by.id('MnemonicInputSheet')).replaceText(
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+    );
+    await element(by.id('DoImportKeyButton')).tap();
+    await waitFor(element(by.id('VaultCosignersSave')))
+      .toBeVisible()
+      .withTimeout(33000);
+    await element(by.id('VaultCosignersSave')).tap();
+    await waitForId('WalletsList');
+
+    // verify receive address remains unchanged after restoring cosigner 3 seed
+    await scrollUpOnHomeScreen();
+    await waitForId('Multisig Vault');
+    await element(by.id('Multisig Vault')).tap();
+    await waitForId('ReceiveButton');
+    await element(by.id('ReceiveButton')).tap();
+    await element(by.text('Yes, I have.')).tap();
+    await waitForId('AddressValue');
+    const vaultReceiveAddressAfterCosignerRestore = await extractTextFromElementById('AddressValue');
+    assert.strictEqual(vaultReceiveAddressAfterCosignerRestore, vaultReceiveAddress);
+
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
+  });
+
+  it('can create wrapped segwit 2of2 vault via advanced settings', async () => {
+    const lockFile = '/tmp/travislock.' + hashIt('t11');
+    if (process.env.CI) {
+      if (require('fs').existsSync(lockFile)) return console.warn('skipping', JSON.stringify('t11'), ' as it previously passed on Travis');
+    }
+    await device.clearKeychain();
+    await device.launchApp({ delete: true, permissions: { camera: 'YES', notifications: 'YES' } });
+    await waitForId('WalletsList');
+    await waitFor(element(by.id('CreateAWallet')))
+      .toBeVisible()
+      .whileElement(by.id('WalletsList'))
+      .scroll(500, 'right');
+
+    // navigate to vault creation
+    await element(by.id('CreateAWallet')).tap();
+    await waitForId('ActivateVaultButton');
+    await element(by.id('ActivateVaultButton')).tap();
+    await element(by.id('Create')).tap();
+
+    // open advanced settings: change to wrapped segwit, 2-of-2
+    await element(by.id('VaultAdvancedCustomize')).tap();
+    await element(by.id('DecreaseN')).tap(); // 3 → 2
+    await element(by.text('Best compatibility (p2sh-p2wsh)')).tap();
+    await element(by.id('ModalDoneButton')).tap();
+
+    await element(by.id('LetsStart')).tap();
+
+    // key 1 - import seed
+    await element(by.id('VaultCosignerImport1')).tap();
+    await waitForId('ScanOrOpenFile');
+    await element(by.id('ScanOrOpenFile')).tap();
+    await scanText('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+
+    // key 2 - import seed
+    await waitForId('VaultCosignerImport2');
+    await element(by.id('VaultCosignerImport2')).tap();
+    await waitForId('ScanOrOpenFile');
+    await element(by.id('ScanOrOpenFile')).tap();
+    await scanText('zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong');
+
+    // create vault
+    await waitForId('CreateButton');
+    await element(by.id('CreateButton')).tap();
+    await waitForText('OK', 3 * 61000);
+    await tapIfTextPresent('OK');
+
+    // navigate into wallet and verify format
+    await scrollUpOnHomeScreen();
+    await waitForId('Multisig Vault');
+    await element(by.id('Multisig Vault')).tap();
+    await waitForId('ReceiveButton');
+    await element(by.id('WalletDetails')).tap();
+    await waitFor(element(by.text('Advanced')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(150, 'down');
+    await element(by.text('Advanced')).tap();
+    await waitFor(element(by.text('2 / 2 (wrapped segwit)')))
+      .toBeVisible()
+      .whileElement(by.id('WalletDetailsScroll'))
+      .scroll(100, 'down');
+
+    process.env.CI && require('fs').writeFileSync(lockFile, '1');
   });
 });
-
-async function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function yo(id, timeout = 33000) {
-  return waitFor(element(by.id(id)))
-    .toBeVisible()
-    .withTimeout(timeout);
-}
-
-async function sup(text, timeout = 33000) {
-  return waitFor(element(by.text(text)))
-    .toBeVisible()
-    .withTimeout(timeout);
-}
-
-async function helperCreateWallet(walletName) {
-  await element(by.id('WalletsList')).swipe('left', 'fast', 1); // in case emu screen is small and it doesnt fit
-  await element(by.id('CreateAWallet')).tap();
-  await element(by.id('WalletNameInput')).replaceText(walletName || 'cr34t3d');
-  await yo('ActivateBitcoinButton');
-  await element(by.id('ActivateBitcoinButton')).tap();
-  await element(by.id('ActivateBitcoinButton')).tap();
-  // why tf we need 2 taps for it to work..? mystery
-  await element(by.id('Create')).tap();
-
-  await yo('PleaseBackupScrollView');
-  await element(by.id('PleaseBackupScrollView')).swipe('up', 'fast', 1); // in case emu screen is small and it doesnt fit
-
-  await yo('PleasebackupOk');
-  await element(by.id('PleasebackupOk')).tap();
-  await expect(element(by.id('WalletsList'))).toBeVisible();
-  await element(by.id('WalletsList')).swipe('right', 'fast', 1); // in case emu screen is small and it doesnt fit
-  await expect(element(by.id(walletName || 'cr34t3d'))).toBeVisible();
-}
-
-async function helperImportWallet(importText, expectedWalletLabel, expectedBalance) {
-  await yo('WalletsList');
-
-  await element(by.id('WalletsList')).swipe('left', 'fast', 1); // in case emu screen is small and it doesnt fit
-  // going to Import Wallet screen and importing mnemonic
-  await element(by.id('CreateAWallet')).tap();
-  await element(by.id('ImportWallet')).tap();
-  await element(by.id('MnemonicInput')).replaceText(importText);
-
-  let retries = 0;
-  while (true) {
-    retries = retries + 1;
-    try {
-      await element(by.id('DoImport')).tap();
-    } catch (_) {}
-    if (process.env.TRAVIS) await sleep(60000);
-
-    // waiting for import result
-    await sup('OK', 3 * 61000);
-    await element(by.text('OK')).tap();
-
-    try {
-      await expect(element(by.id('ImportError'))).not.toBeVisible();
-      break; // import succeded
-    } catch (e) {
-      // exit after two failed attempts
-      if (retries === 2) break;
-      // restart import
-      await element(by.id('ImportError')).tap();
-      await element(by.text('Try again')).tap();
-    }
-  }
-
-  // lets go inside wallet
-  await element(by.text(expectedWalletLabel)).tap();
-  // label might change in the future
-  expect(element(by.id('WalletBalance'))).toHaveText(expectedBalance);
-}
-
-function hashIt(s) {
-  return createHash('sha256').update(s).digest().toString('hex');
-}
-
-/**
- * a hack to extract element text. warning, this might break in future
- * @see https://github.com/wix/detox/issues/445
- *
- * @returns {Promise<string>}
- */
-async function extractTextFromElementById(id) {
-  try {
-    await expect(element(by.id(id))).toHaveText('_unfoundable_text');
-  } catch (error) {
-    if (device.getPlatform() === 'ios') {
-      const start = `accessibilityLabel was "`;
-      const end = '" on ';
-      const errorMessage = error.message.toString();
-      const [, restMessage] = errorMessage.split(start);
-      const [label] = restMessage.split(end);
-      return label;
-    } else {
-      const start = 'Got:';
-      const end = '}"';
-      const errorMessage = error.message.toString();
-      const [, restMessage] = errorMessage.split(start);
-      const [label] = restMessage.split(end);
-      const value = label.split(',');
-      var combineText = value.find(i => i.includes('text=')).trim();
-      const [, elementText] = combineText.split('=');
-      return elementText;
-    }
-  }
-}
-
-const expectToBeVisible = async id => {
-  try {
-    await expect(element(by.id(id))).toBeVisible();
-    return true;
-  } catch (e) {
-    return false;
-  }
-};

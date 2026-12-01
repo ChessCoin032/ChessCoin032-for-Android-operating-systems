@@ -1,0 +1,186 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigation, RouteProp, useRoute } from '@react-navigation/native';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { Keyboard, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+import BlueFormLabel from '../../components/BlueFormLabel';
+import BlueFormMultiInput from '../../components/BlueFormMultiInput';
+import Button from '../../components/Button';
+import {
+  DoneAndDismissKeyboardInputAccessory,
+  DoneAndDismissKeyboardInputAccessoryViewID,
+} from '../../components/DoneAndDismissKeyboardInputAccessory';
+import { useTheme } from '../../components/themes';
+import { useSettings } from '../../hooks/context/useSettings';
+import { useKeyboard } from '../../hooks/useKeyboard';
+import loc from '../../loc';
+import { AddWalletStackParamList } from '../../navigation/AddWalletStack';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { AddressInputScanButton } from '../../components/AddressInputScanButton';
+import { useScreenProtect } from '../../hooks/useScreenProtect';
+import SafeAreaScrollView from '../../components/SafeAreaScrollView';
+import { BlueSpacing20 } from '../../components/BlueSpacing';
+
+type RouteProps = RouteProp<AddWalletStackParamList, 'ImportWallet'>;
+type NavigationProps = NativeStackNavigationProp<AddWalletStackParamList, 'ImportWallet'>;
+
+const ImportWallet = () => {
+  const navigation = useNavigation<NavigationProps>();
+  const { colors } = useTheme();
+  const route = useRoute<RouteProps>();
+  const label = route?.params?.label ?? '';
+  const triggerImport = route?.params?.triggerImport ?? false;
+  const [importText, setImportText] = useState<string>(label);
+  const [isToolbarVisibleForAndroid, setIsToolbarVisibleForAndroid] = useState<boolean>(false);
+  const speedBackdoorTapCountRef = useRef(0);
+  const askPassphraseMenuState = route.params?.askPassphraseMenuState ?? false;
+  const searchAccountsMenuState = route.params?.searchAccountsMenuState ?? false;
+  const clearClipboardMenuState = route.params?.clearClipboardMenuState ?? true;
+  const { isPrivacyBlurEnabled } = useSettings();
+  const { enableScreenProtect, disableScreenProtect } = useScreenProtect();
+  const styles = StyleSheet.create({
+    root: {
+      paddingTop: 10,
+      backgroundColor: colors.elevated,
+      flex: 1,
+    },
+    center: {
+      flex: 1,
+      marginHorizontal: 16,
+      backgroundColor: colors.elevated,
+    },
+  });
+
+  const onBlur = useCallback(() => {
+    const valueWithSingleWhitespace = importText.replace(/^\s+|\s+$|\s+(?=\s)/g, '');
+    setImportText(valueWithSingleWhitespace);
+    return valueWithSingleWhitespace;
+  }, [importText]);
+
+  useKeyboard({
+    onKeyboardDidShow: () => {
+      setIsToolbarVisibleForAndroid(true);
+    },
+    onKeyboardDidHide: () => {
+      setIsToolbarVisibleForAndroid(false);
+    },
+  });
+
+  const importMnemonic = useCallback(
+    async (text: string) => {
+      if (clearClipboardMenuState) {
+        try {
+          if (await Clipboard.hasString()) {
+            Clipboard.setString('');
+          }
+        } catch (error) {
+          console.error('Failed to clear clipboard:', error);
+        }
+      }
+
+      Keyboard.dismiss();
+
+      navigation.navigate('ImportWalletDiscovery', {
+        importText: text,
+        askPassphrase: askPassphraseMenuState,
+        searchAccounts: searchAccountsMenuState,
+      });
+    },
+
+    [askPassphraseMenuState, clearClipboardMenuState, navigation, searchAccountsMenuState],
+  );
+
+  const handleImport = useCallback(() => {
+    const textToImport = onBlur();
+    if (textToImport.trim().length === 0) {
+      return;
+    }
+    importMnemonic(textToImport);
+  }, [importMnemonic, onBlur]);
+
+  const onBarScanned = useCallback(
+    (value: string | { data: any }) => {
+      // no objects here, only strings
+      const newValue: string = typeof value !== 'string' ? value.data + '' : value;
+      setImportText(newValue);
+      setTimeout(() => importMnemonic(newValue), 500);
+    },
+    [importMnemonic],
+  );
+
+  useEffect(() => {
+    const data = route.params?.onBarScanned;
+    if (data) {
+      onBarScanned(data);
+      navigation.setParams({ onBarScanned: undefined });
+    }
+  }, [route.name, onBarScanned, route.params?.onBarScanned, navigation]);
+
+  const speedBackdoorTap = () => {
+    speedBackdoorTapCountRef.current += 1;
+    if (speedBackdoorTapCountRef.current >= 5) {
+      speedBackdoorTapCountRef.current = 0;
+      navigation.navigate('ImportSpeed');
+    }
+  };
+
+  useEffect(() => {
+    if (isPrivacyBlurEnabled) {
+      enableScreenProtect();
+    }
+    return () => {
+      disableScreenProtect();
+    };
+  }, [isPrivacyBlurEnabled, enableScreenProtect, disableScreenProtect]);
+
+  useEffect(() => {
+    if (triggerImport) handleImport();
+  }, [triggerImport, handleImport]);
+
+  const renderOptionsAndImportButton = (
+    <>
+      <BlueSpacing20 />
+      <View style={styles.center}>
+        <>
+          <Button disabled={importText.trim().length === 0} title={loc.wallets.import_do_import} testID="DoImport" onPress={handleImport} />
+          <BlueSpacing20 />
+          <AddressInputScanButton type="link" onChangeText={onBarScanned} testID="ScanImport" />
+        </>
+      </View>
+    </>
+  );
+
+  return (
+    <SafeAreaScrollView contentContainerStyle={styles.root} keyboardShouldPersistTaps="always" automaticallyAdjustKeyboardInsets>
+      <BlueSpacing20 />
+      <TouchableWithoutFeedback accessibilityRole="button" onPress={speedBackdoorTap} testID="SpeedBackdoor">
+        <BlueFormLabel>{loc.wallets.import_explanation}</BlueFormLabel>
+      </TouchableWithoutFeedback>
+      <BlueSpacing20 />
+      <BlueFormMultiInput
+        value={importText}
+        onBlur={onBlur}
+        onChangeText={setImportText}
+        testID="MnemonicInput"
+        inputAccessoryViewID={DoneAndDismissKeyboardInputAccessoryViewID}
+      />
+
+      {Platform.select({ android: !isToolbarVisibleForAndroid && renderOptionsAndImportButton, default: renderOptionsAndImportButton })}
+      {Platform.select({
+        ios: (
+          <DoneAndDismissKeyboardInputAccessory
+            onClearTapped={() => {
+              setImportText('');
+            }}
+            onPasteTapped={text => {
+              setImportText(text);
+              Keyboard.dismiss();
+            }}
+          />
+        ),
+        default: null,
+      })}
+    </SafeAreaScrollView>
+  );
+};
+
+export default ImportWallet;

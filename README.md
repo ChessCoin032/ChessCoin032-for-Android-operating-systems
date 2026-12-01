@@ -1,6 +1,28 @@
-# ChessCoinWallet - A Chesscoin & Lightning Wallet
+# BlueWallet - A Bitcoin & Lightning Wallet
 
+[![GitHub tag](https://img.shields.io/badge/dynamic/json.svg?url=https://raw.githubusercontent.com/BlueWallet/BlueWallet/master/package.json&query=$.version&label=Version)](https://github.com/BlueWallet/BlueWallet)
+[![code style: prettier](https://img.shields.io/badge/code_style-prettier-ff69b4.svg?style=flat-square)](https://github.com/prettier/prettier)
+![](https://img.shields.io/github/license/BlueWallet/BlueWallet.svg)
+
+Thin Bitcoin Wallet.
 Built with React Native and Electrum.
+
+[![Appstore](https://bluewallet.io/uploads/app-store-badge-blue.svg)](https://itunes.apple.com/us/app/bluewallet-bitcoin-wallet/id1376878040?l=ru&ls=1&mt=8)
+[![Playstore](https://bluewallet.io/uploads/play-store-badge-blue.svg)](https://play.google.com/store/apps/details?id=io.bluewallet.bluewallet)
+
+Website: [bluewallet.io](https://bluewallet.io)
+
+Community: [telegram group](https://t.me/bluewallet)
+
+* Private keys never leave your device
+* Lightning Network supported
+* SegWit-first. Replace-By-Fee support
+* Encryption. Plausible deniability
+* And many more [features...](https://bluewallet.io/features)
+
+
+<img src="https://i.imgur.com/hHYJnMj.png" width="100%">
+
 
 ## BUILD & RUN IT
 
@@ -15,8 +37,8 @@ node --version && npm --version
 * In your console:
 
 ```
-git clone https://github.com/AKKPP/ChessCoin032-for-Android-operating-systems.git
-cd ChessCoin032-for-Android-operating-systems
+git clone https://github.com/BlueWallet/BlueWallet.git
+cd BlueWallet
 npm install
 ```
 
@@ -28,7 +50,7 @@ You will now need to either connect an Android device to your computer or run an
 
 1. Download and run Android Studio
 2. Click on "Open an existing Android Studio Project"
-3. Open `build.gradle` file under `ChessCoin032-for-Android-operating-systems/android/` folder
+3. Open `build.gradle` file under `BlueWallet/android/` folder
 4. Android Studio will take some time to set things up. Once everything is set up, go to `Tools` -> `AVD Manager`.
     * 📝 This option [may take some time to appear in the menu](https://stackoverflow.com/questions/47173708/why-avd-manager-options-are-not-showing-in-android-studio) if you're opening the project in a freshly-installed version of Android Studio.
 5. Click on "Create Virtual Device..." and go through the steps to create a virtual device
@@ -49,19 +71,21 @@ npx pod-install
 npm start
 ```
 
-In another terminal window within the ChessCoin032-Wallet folder:
+In another terminal window within the BlueWallet folder:
 ```
 npx react-native run-ios
 ```
+**To debug BlueWallet on the iOS Simulator, you must choose a Rosetta-compatible iOS Simulator. This can be done by navigating to the Product menu in Xcode, selecting Destination Architectures, and then opting for "Show Both." This action will reveal the simulators that support Rosetta.
+**
 
 * To run on macOS using Mac Catalyst:
 
 ```
-npm run maccatalystpatches
+npx pod-install
+npm start
 ```
 
-Once the patches are applied, open Xcode and select "My Mac" as destination. If you are running macOS Catalina, you may need to remove all iOS 14 Widget targets.
-
+Open ios/BlueWallet.xcworkspace. Once the project loads, select the scheme/target BlueWallet. Click Run.
 
 ## TESTS
 
@@ -69,6 +93,45 @@ Once the patches are applied, open Xcode and select "My Mac" as destination. If 
 npm run test
 ```
 
+
 ## LICENSE
 
 MIT
+
+## WANT TO CONTRIBUTE?
+
+Grab an issue from [the backlog](https://github.com/BlueWallet/BlueWallet/issues), try to start or submit a PR, any doubts we will try to guide you. Contributors have a private telegram group, request access by email bluewallet@bluewallet.io
+
+## Translations
+
+We accept translations via [Transifex](https://explore.transifex.com/bluewallet/bluewallet/)
+
+To participate you need to:
+1. Sign up to Transifex
+2. Find BlueWallet project
+3. Send join request
+4. After we accept your request you will be able to start translating! That's it!
+
+Please note the values in curly braces should not be translated. These are the names of the variables that will be inserted into the translated string. For example, the original string `"{number} of {total}"` in Russian will be `"{number} из {total}"`.
+
+Transifex automatically creates Pull Request when language reaches 100% translation. We also trigger this by hand before each release, so don't worry if you can't translate everything, every word counts.
+
+### Vocabulary glossaries
+
+[`loc/vocabulary.md`](loc/vocabulary.md) + the per-language files under [`loc/vocabulary/`](loc/vocabulary/) are the canonical glossary of Bitcoin/Lightning terms (Wallet, Vault, Seed, Mnemonic, Passphrase, Multisig, Payment Code, Coin Control, …) and their chosen rendering in each locale, with the reasoning behind each choice and ⚠️ anti-meaning callouts (e.g. Passcode ≠ Password, Change-output ≠ verb "to change"). Use them as ground truth when translating by hand or when feeding `loc/<lang>.json` to an LLM — terminology consistency across screens is the difference between "looks translated" and "is correct for a Bitcoin wallet". When you change a shipped string, update the matching row in the same PR.
+
+## Q&A
+
+Builds automated and tested with BrowserStack
+
+<a href="https://www.browserstack.com/"><img src="https://i.imgur.com/syscHCN.png" width="160px"></a>
+
+Bugs reported via BugSnag
+
+<a href="https://www.bugsnag.com"><img src="https://images.typeform.com/images/QKuaAssrFCq7/image/default" width="160px"></a>
+
+
+## RESPONSIBLE DISCLOSURE
+
+Found critical bugs/vulnerabilities? Please email them bluewallet@bluewallet.io
+Thanks!

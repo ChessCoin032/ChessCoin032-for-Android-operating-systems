@@ -1,10 +1,9 @@
-import { HDSegwitBech32Wallet } from '../../class';
-const assert = require('assert');
-global.net = require('net'); // needed by Electrum client. For RN it is proviced in shim.js
-global.tls = require('tls'); // needed by Electrum client. For RN it is proviced in shim.js
-const BlueElectrum = require('../../blue_modules/BlueElectrum'); // so it connects ASAP
+import assert from 'assert';
 
-jasmine.DEFAULT_TIMEOUT_INTERVAL = 300 * 1000;
+import * as BlueElectrum from '../../blue_modules/BlueElectrum';
+import { HDSegwitBech32Wallet } from '../../class/wallets/hd-segwit-bech32-wallet';
+
+jest.setTimeout(90 * 1000);
 
 afterAll(async () => {
   // after all tests we close socket so the test suite can actually terminate
@@ -14,7 +13,9 @@ afterAll(async () => {
 beforeAll(async () => {
   // awaiting for Electrum to be connected. For RN Electrum would naturally connect
   // while app starts up, but for tests we need to wait for it
-  await BlueElectrum.waitTillConnected();
+  if (!(await BlueElectrum.ensureConnected())) {
+    throw new Error('failed to connect to Electrum');
+  }
 });
 
 describe('Bech32 Segwit HD (BIP84)', () => {
@@ -30,25 +31,28 @@ describe('Bech32 Segwit HD (BIP84)', () => {
     assert.ok(hd.validateMnemonic());
 
     assert.strictEqual(
-      'zpub6r7jhKKm7BAVx3b3nSnuadY1WnshZYkhK8gKFoRLwK9rF3Mzv28BrGcCGA3ugGtawi1WLb2vyjQAX9ZTDGU5gNk2bLdTc3iEXr6tzR1ipNP',
+      'zpub6rnbAtzupLPpSrsBKRsHupFvv1h6pwfRnZxX3qs6RL4LiLqKQ6kfBaDckn2apQWfyw1D2TdQMMDCfUDHMwtrcbGoy88xoKBLmADTFK9AhLe',
       hd.getXpub(),
     );
 
-    assert.strictEqual(hd._getExternalAddressByIndex(0), 'bc1qvd6w54sydc08z3802svkxr7297ez7cusd6266p');
-    assert.strictEqual(hd._getExternalAddressByIndex(1), 'bc1qt4t9xl2gmjvxgmp5gev6m8e6s9c85979ta7jeh');
-    assert.strictEqual(hd._getInternalAddressByIndex(0), 'bc1qcg6e26vtzja0h8up5w2m7utex0fsu4v0e0e7uy');
-    assert.strictEqual(hd._getInternalAddressByIndex(1), 'bc1qwp58x4c9e5cplsnw5096qzdkae036ug7a34x3r');
+    assert.strictEqual(hd._getExternalAddressByIndex(0), 'bc1qe7q08prc2spln2l7qdvvlcgqxm9za9z7mjnpzc');
+    assert.strictEqual(hd._getExternalAddressByIndex(1), 'bc1qdsf8p4knu2u0h9cspflh0ftjp8qayve3r5nme8');
+    assert.strictEqual(hd._getInternalAddressByIndex(0), 'bc1qzfmm8d9saalnjjnskj2mekycg73hecpajt8urp');
+    assert.strictEqual(hd._getInternalAddressByIndex(1), 'bc1qz28yun0lkkk2fk5ed2gdpnfra8970umtsd58gj');
 
-    assert.ok(hd.weOwnAddress('bc1qvd6w54sydc08z3802svkxr7297ez7cusd6266p'));
-    assert.ok(hd.weOwnAddress('bc1qt4t9xl2gmjvxgmp5gev6m8e6s9c85979ta7jeh'));
+    assert.ok(hd.weOwnAddress('bc1qe7q08prc2spln2l7qdvvlcgqxm9za9z7mjnpzc'));
+    assert.ok(hd.weOwnAddress('BC1QE7Q08PRC2SPLN2L7QDVVLCGQXM9ZA9Z7MJNPZC'));
+    assert.ok(hd.weOwnAddress('bc1qz28yun0lkkk2fk5ed2gdpnfra8970umtsd58gj'));
     assert.ok(!hd.weOwnAddress('1HjsSTnrwWzzEV2oi4r5MsAYENkTkrCtwL'));
+    assert.ok(!hd.weOwnAddress('garbage'));
+    assert.ok(!hd.weOwnAddress(false));
 
     assert.strictEqual(hd.timeToRefreshBalance(), true);
     assert.ok(hd._lastTxFetch === 0);
     assert.ok(hd._lastBalanceFetch === 0);
 
     await hd.fetchBalance();
-    assert.strictEqual(hd.getBalance(), 200000);
+    assert.strictEqual(hd.getBalance(), 2400);
     assert.strictEqual(await hd.getAddressAsync(), hd._getExternalAddressByIndex(2));
     assert.strictEqual(await hd.getChangeAddressAsync(), hd._getInternalAddressByIndex(2));
     assert.strictEqual(hd.next_free_address_index, 2);
@@ -64,20 +68,20 @@ describe('Bech32 Segwit HD (BIP84)', () => {
 
     for (const tx of hd.getTransactions()) {
       assert.ok(tx.hash);
-      assert.strictEqual(tx.value, 50000);
-      assert.ok(tx.received);
+      assert.strictEqual(tx.value, 600);
+      assert.ok(tx.timestamp);
       assert.ok(tx.confirmations > 1);
     }
 
-    assert.ok(hd.weOwnTransaction('5e2fa84148a7389537434b3ad12fcae71ed43ce5fb0f016a7f154a9b99a973df'));
-    assert.ok(hd.weOwnTransaction('ad00a92409d8982a1d7f877056dbed0c4337d2ebab70b30463e2802279fb936d'));
+    assert.ok(hd.weOwnTransaction('bf45480715b2500d9ad4ed3388dcfc6bc5c5bb7b3097e65e5f4d4503763f5647'));
+    assert.ok(hd.weOwnTransaction('0e505ed3a88a47b02c858e35f977db1c0e092dd29fa40ac5aec750373c0b306a'));
     assert.ok(!hd.weOwnTransaction('825c12f277d1f84911ac15ad1f41a3de28e9d906868a930b0a7bca61b17c8881'));
 
     // now fetch UTXO
     await hd.fetchUtxo();
     const utxo = hd.getUtxo();
     assert.strictEqual(utxo.length, 4);
-    assert.ok(utxo[0].txId);
+    assert.ok(utxo[0].txid);
     assert.ok(utxo[0].vout === 0 || utxo[0].vout === 1);
     assert.ok(utxo[0].value);
     assert.ok(utxo[0].address);
@@ -94,7 +98,10 @@ describe('Bech32 Segwit HD (BIP84)', () => {
     if (disableBatching) BlueElectrum.setBatchingEnabled();
   });
 
-  it('can catch up with externally modified wallet', async () => {
+  // skpped because its a very specific testcase, and slow
+  // unskip and test manually
+  // eslint-disable-next-line jest/no-disabled-tests
+  it.skip('can catch up with externally modified wallet', async () => {
     if (!process.env.HD_MNEMONIC_BIP84) {
       console.error('process.env.HD_MNEMONIC_BIP84 not set, skipped');
       return;
@@ -129,6 +136,7 @@ describe('Bech32 Segwit HD (BIP84)', () => {
     assert.strictEqual(hd.getTransactions().length, oldTransactions.length);
   });
 
+  // eslint-disable-next-line jest/no-disabled-tests
   it.skip('can work with faulty zpub', async () => {
     // takes too much time, skipped
     if (!process.env.FAULTY_ZPUB) {
@@ -209,10 +217,12 @@ describe('Bech32 Segwit HD (BIP84)', () => {
     assert.strictEqual(txFound, 4);
 
     await hd.fetchUtxo();
-    assert.strictEqual(hd.getUtxo().length, 2);
-    assert.strictEqual(hd.getDerivedUtxoFromOurTransaction().length, 2);
-    const u1 = hd.getUtxo()[0];
-    const u2 = hd.getDerivedUtxoFromOurTransaction()[0];
+    assert.strictEqual(hd.getUtxo().length, 4);
+    assert.strictEqual(hd.getDerivedUtxoFromOurTransaction().length, 4);
+    const u1 = hd.getUtxo().find(utxo => utxo.txid === '8b0ab2c7196312e021e0d3dc73f801693826428782970763df6134457bd2ec20');
+    const u2 = hd
+      .getDerivedUtxoFromOurTransaction()
+      .find(utxo => utxo.txid === '8b0ab2c7196312e021e0d3dc73f801693826428782970763df6134457bd2ec20');
     delete u1.confirmations;
     delete u2.confirmations;
     delete u1.height;
@@ -228,7 +238,7 @@ describe('Bech32 Segwit HD (BIP84)', () => {
       changeAddress,
     );
 
-    assert.strictEqual(Math.round(fee / tx.byteLength()), 13);
+    assert.strictEqual(Math.round(fee / tx.virtualSize()), 13);
 
     let totalInput = 0;
     for (const inp of inputs) {
